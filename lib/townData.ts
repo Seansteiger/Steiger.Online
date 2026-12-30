@@ -528,7 +528,7 @@ export const STEIGER_HQ_INFO = {
       id: 'landing',
       name: 'Landing Page',
       badge: 'Quick Launch',
-      devPrice: 'From R999',
+      devPrice: 'From R249',
       hostPrice: 'R99/mo',
       turnaround: '2 to 3 Days',
       features: [
@@ -543,7 +543,7 @@ export const STEIGER_HQ_INFO = {
       name: 'Business Website',
       badge: 'Most Popular',
       popular: true,
-      devPrice: 'From R1,999',
+      devPrice: 'From R499',
       hostPrice: 'R149/mo',
       turnaround: '4 to 5 Days',
       features: [

@@ -116,7 +116,7 @@ export default function RootLayout({
       'Premier high-performance web design and digital architecture agency in Benoni, Johannesburg. We build bespoke websites, e-commerce storefronts, and automated platforms.',
     telephone: '+27699751347',
     email: 'neo@steigeronline.co.za',
-    priceRange: 'R1499 - R12999+',
+    priceRange: 'R249 - R12999+',
     address: {
       '@type': 'PostalAddress',
       addressLocality: 'Benoni',
