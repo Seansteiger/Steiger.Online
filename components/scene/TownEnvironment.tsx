@@ -516,21 +516,23 @@ const MINI_CARS: Array<{ pos: [number, number, number]; rotY: number; color: str
 ];
 
 interface CloudSpec {
-  baseAngle: number;
-  radius: number;
+  baseX: number;
+  baseZ: number;
   height: number;
   scale: number;
   speed: number;
   puffs: Array<[number, number, number, number]>;
 }
 
+// Kept high (y = 40..48) in the upper background sky (z = -18..-58) so clouds
+// frame the horizon and distant hills without ever clipping TOWN_OVERVIEW_CAMERA.
 const CLOUDS: CloudSpec[] = [
   {
-    baseAngle: 0.3,
-    radius: 44,
-    height: 26,
+    baseX: -48,
+    baseZ: -26,
+    height: 41.5,
     scale: 1.15,
-    speed: 0.016,
+    speed: 0.65,
     puffs: [
       [0, 0, 0, 2.5],
       [-2.1, -0.3, 0.4, 1.9],
@@ -540,11 +542,11 @@ const CLOUDS: CloudSpec[] = [
     ],
   },
   {
-    baseAngle: 1.15,
-    radius: 56,
-    height: 29,
+    baseX: -26,
+    baseZ: -44,
+    height: 45,
     scale: 1.35,
-    speed: 0.012,
+    speed: 0.5,
     puffs: [
       [0, 0, 0, 2.8],
       [-2.5, -0.4, 0.2, 2.1],
@@ -554,11 +556,11 @@ const CLOUDS: CloudSpec[] = [
     ],
   },
   {
-    baseAngle: 2.0,
-    radius: 40,
-    height: 24.5,
+    baseX: -8,
+    baseZ: -20,
+    height: 40.5,
     scale: 0.98,
-    speed: 0.018,
+    speed: 0.72,
     puffs: [
       [0, 0, 0, 2.2],
       [-1.8, -0.3, 0.1, 1.65],
@@ -567,11 +569,11 @@ const CLOUDS: CloudSpec[] = [
     ],
   },
   {
-    baseAngle: 2.85,
-    radius: 62,
-    height: 31,
+    baseX: 14,
+    baseZ: -56,
+    height: 47.5,
     scale: 1.45,
-    speed: 0.011,
+    speed: 0.44,
     puffs: [
       [0, 0, 0, 2.9],
       [-2.6, -0.35, 0.5, 2.2],
@@ -582,11 +584,11 @@ const CLOUDS: CloudSpec[] = [
     ],
   },
   {
-    baseAngle: 3.7,
-    radius: 48,
-    height: 27,
+    baseX: 34,
+    baseZ: -32,
+    height: 43,
     scale: 1.1,
-    speed: 0.015,
+    speed: 0.6,
     puffs: [
       [0, 0, 0, 2.4],
       [-2.0, -0.2, -0.3, 1.8],
@@ -596,11 +598,11 @@ const CLOUDS: CloudSpec[] = [
     ],
   },
   {
-    baseAngle: 4.55,
-    radius: 54,
-    height: 28.5,
+    baseX: 54,
+    baseZ: -48,
+    height: 46,
     scale: 1.25,
-    speed: 0.013,
+    speed: 0.52,
     puffs: [
       [0, 0, 0, 2.6],
       [-2.3, -0.35, 0.2, 1.95],
@@ -610,11 +612,11 @@ const CLOUDS: CloudSpec[] = [
     ],
   },
   {
-    baseAngle: 5.3,
-    radius: 36,
-    height: 23.5,
-    scale: 0.9,
-    speed: 0.02,
+    baseX: -62,
+    baseZ: -38,
+    height: 44,
+    scale: 0.95,
+    speed: 0.68,
     puffs: [
       [0, 0, 0, 2.0],
       [-1.6, -0.25, 0.2, 1.5],
@@ -623,11 +625,11 @@ const CLOUDS: CloudSpec[] = [
     ],
   },
   {
-    baseAngle: 5.95,
-    radius: 66,
-    height: 30,
+    baseX: 2,
+    baseZ: -52,
+    height: 46.5,
     scale: 1.38,
-    speed: 0.01,
+    speed: 0.48,
     puffs: [
       [0, 0, 0, 2.7],
       [-2.4, -0.4, -0.3, 2.0],
@@ -717,11 +719,11 @@ interface SharedAssets {
   soilMat: THREE.MeshStandardMaterial;
   woodMat: THREE.MeshStandardMaterial;
   castIronMat: THREE.MeshStandardMaterial;
-  lanternGlassMat: THREE.MeshPhysicalMaterial;
+  lanternGlassMat: THREE.MeshStandardMaterial;
   lampFilamentMat: THREE.MeshStandardMaterial;
   tireMat: THREE.MeshStandardMaterial;
   alloyMat: THREE.MeshStandardMaterial;
-  carGlassMat: THREE.MeshPhysicalMaterial;
+  carGlassMat: THREE.MeshStandardMaterial;
   headlightMat: THREE.MeshStandardMaterial;
   taillightMat: THREE.MeshStandardMaterial;
   trunkGeo: THREE.TubeGeometry;
@@ -765,15 +767,17 @@ const BRANCH_DIRS: Array<[number, number, number]> = [
 const RealisticTree = React.memo(function RealisticTree({
   spec,
   assets,
+  active,
 }: {
   spec: TreeSpec;
   assets: SharedAssets;
+  active: boolean;
 }) {
   const crownRef = useRef<THREE.Group>(null);
   const cast = !spec.distant;
 
   useFrame((state) => {
-    if (!crownRef.current) return;
+    if (!active || !crownRef.current) return;
     const t = state.clock.elapsedTime;
     const w = t * 1.15 + spec.phase;
     crownRef.current.rotation.z = Math.sin(w) * spec.swayAmp;
@@ -1076,12 +1080,10 @@ const MiniatureCar = React.memo(function MiniatureCar({
 }) {
   const paintMat = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color,
-        roughness: 0.34,
-        metalness: 0.28,
-        clearcoat: 0.92,
-        clearcoatRoughness: 0.14,
+        roughness: 0.18,
+        metalness: 0.35,
       }),
     [color]
   );
@@ -1337,12 +1339,10 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       metalness: 0.72,
     });
 
-    const lanternGlassMat = new THREE.MeshPhysicalMaterial({
+    const lanternGlassMat = new THREE.MeshStandardMaterial({
       color: '#fff6de',
-      roughness: 0.1,
-      metalness: 0.05,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.08,
+      roughness: 0.12,
+      metalness: 0.45,
       transparent: true,
       opacity: 0.38,
       depthWrite: false,
@@ -1368,12 +1368,10 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       metalness: 0.88,
     });
 
-    const carGlassMat = new THREE.MeshPhysicalMaterial({
+    const carGlassMat = new THREE.MeshStandardMaterial({
       color: '#1b2633',
-      roughness: 0.08,
-      metalness: 0.22,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
+      roughness: 0.12,
+      metalness: 0.45,
     });
 
     const headlightMat = new THREE.MeshStandardMaterial({
@@ -1643,6 +1641,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
 
   // Living Day ↔ Night transitions, cloud drift & lamp warmth
   useFrame((state, delta) => {
+    if (!active) return;
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
     const lerpSpeed = Math.min(dt * 3.8, 1);
@@ -1749,22 +1748,26 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       dt
     );
 
-    // Clouds drift overhead in daylight & fade gently into evening twilight
+    // Clouds drift gently across the upper background sky & fade into twilight
     const cloudOpacity = (1 - nf) * 0.84;
     terrainMats.cloud.opacity = cloudOpacity;
+    const cloudSpan = 140;
     for (let i = 0; i < CLOUDS.length; i++) {
       const grp = cloudRefs.current[i];
       if (!grp) continue;
       grp.visible = cloudOpacity > 0.02;
       if (!grp.visible) continue;
       const c = CLOUDS[i];
-      const a = c.baseAngle + t * c.speed;
+      const x =
+        ((((c.baseX + t * c.speed + cloudSpan * 0.5) % cloudSpan) + cloudSpan) %
+          cloudSpan) -
+        cloudSpan * 0.5;
       grp.position.set(
-        Math.cos(a) * c.radius,
+        x,
         c.height + Math.sin(t * 0.18 + i) * 0.45,
-        Math.sin(a) * c.radius
+        c.baseZ + Math.sin(t * 0.08 + i * 1.3) * 1.5
       );
-      grp.rotation.y = -a + Math.PI * 0.5;
+      grp.rotation.y = Math.sin(t * 0.05 + i) * 0.08;
     }
   });
 
@@ -1785,6 +1788,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
           ref={(el) => {
             cloudRefs.current[ci] = el;
           }}
+          position={[cloud.baseX, cloud.height, cloud.baseZ]}
           scale={cloud.scale}
         >
           {cloud.puffs.map(([px, py, pz, r], pi) => (
@@ -1833,7 +1837,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
         intensity={2.25}
         color="#fff4e0"
         castShadow
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={[1024, 1024]}
         shadow-camera-left={-36}
         shadow-camera-right={36}
         shadow-camera-top={36}
@@ -2008,7 +2012,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
 
       {/* Realistic branching trees (Oaks, Jacarandas & Layered Cypresses) */}
       {TREES.map((tree, idx) => (
-        <RealisticTree key={`tree-${idx}`} spec={tree} assets={assets} />
+        <RealisticTree key={`tree-${idx}`} spec={tree} assets={assets} active={active} />
       ))}
 
       {/* Detailed cast-iron gooseneck streetlamps */}

@@ -1,8 +1,8 @@
 'use client';
 
-import React, { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { ContactShadows, Environment, Lightformer, OrbitControls } from '@react-three/drei';
+import { Environment, Lightformer, OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import {
@@ -25,6 +25,7 @@ export interface CameraGoal {
 
 export interface SteigerWorldCanvasProps {
   introPhase: IntroPhase;
+  texturesWarm: boolean;
   isNight: boolean;
   buildings: TownBuilding[];
   selectedBuildingId: string | null;
@@ -50,7 +51,30 @@ const TOWN_PAD_POS: [number, number, number] = [0, 0.03, -1.8];
 const TOWN_FALLBACK_TIP: [number, number, number] = [0.26, 1.76, 0.86];
 
 const DEFAULT_FOV = 42;
-const WARP_FOV = 68;
+const WARP_FOV = 74;
+const TOWN_ARRIVAL_POS: [number, number, number] = [0, 17, 25];
+const TOWN_ARRIVAL_TARGET: [number, number, number] = [0, 0.5, -1];
+const TOWN_ARRIVAL_FOV = 54;
+
+const INTRO_BG_HEX = '#090d14';
+const DAY_HORIZON_HEX = '#dde8f0';
+const NIGHT_HORIZON_HEX = '#131c31';
+
+const _warpEndPos = new THREE.Vector3(
+  INTRO_PORTAL_POS[0],
+  INTRO_PORTAL_POS[1],
+  INTRO_PORTAL_POS[2] + 0.08,
+);
+const _warpEndLook = new THREE.Vector3(
+  INTRO_PORTAL_POS[0],
+  INTRO_PORTAL_POS[1],
+  INTRO_PORTAL_POS[2] - 1.4,
+);
+
+function smootherstep(u: number): number {
+  const t = THREE.MathUtils.clamp(u, 0, 1);
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
 
 class SceneErrorBoundary extends Component<
   { children: React.ReactNode },
@@ -89,58 +113,87 @@ function ModelReadySignal({ onReady }: { onReady: () => void }) {
 
 interface IntroStageProps {
   introPhase: IntroPhase;
+  active: boolean;
   onModelReady: () => void;
 }
 
-function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
+function IntroStage({ introPhase, active, onModelReady }: IntroStageProps) {
   const { camera, size } = useThree();
   const neoWrapRef = useRef<THREE.Group>(null);
   const gunTipRef = useRef(new THREE.Vector3(...INTRO_FALLBACK_TIP));
-  const lookTargetRef = useRef(new THREE.Vector3(0, 1.05, 0));
-  const desiredPosRef = useRef(new THREE.Vector3(0, 1.32, 3.85));
-  const desiredLookRef = useRef(new THREE.Vector3(0, 1.05, 0));
+  const lookTargetRef = useRef(new THREE.Vector3(0, 1.04, 0));
+  const desiredPosRef = useRef(new THREE.Vector3(0.16, 1.32, 3.85));
+  const desiredLookRef = useRef(new THREE.Vector3(0.28, 1.16, 0.15));
+
+  // Snapshot pose at phase entry so warping accelerates smoothly with zero jump
+  const warpStartPosRef = useRef(new THREE.Vector3(0.28, 1.34, 4.01));
+  const warpStartLookRef = useRef(new THREE.Vector3(0.28, 1.16, 0.15));
+  const warpStartFovRef = useRef(DEFAULT_FOV);
+  const warpCapturedRef = useRef(false);
+
+  // Drive portal & beam 100% through mutable refs — ZERO React setState in useFrame
+  const portalOpenRef = useRef(0);
+  const beamVisibleRef = useRef(false);
+  const beamProgressRef = useRef(0);
 
   const phaseStartRef = useRef<number | null>(null);
-  const lastPhaseRef = useRef<IntroPhase>(introPhase);
+  const wasActiveRef = useRef(false);
 
-  const [portalOpen, setPortalOpen] = useState(0);
-  const [beamVisible, setBeamVisible] = useState(false);
-  const [beamProgress, setBeamProgress] = useState(0);
-
-  const lastPortalPushRef = useRef(0);
-  const lastBeamPushRef = useRef(0);
-  const beamVisibleRef = useRef(false);
-
-  // Reset local choreography whenever intro phase transitions
+  // Reset local choreography refs whenever intro phase transitions
   useEffect(() => {
-    lastPhaseRef.current = introPhase;
     phaseStartRef.current = null;
+    warpCapturedRef.current = false;
 
     if (introPhase === 'greeting') {
-      lastPortalPushRef.current = 0;
-      lastBeamPushRef.current = 0;
+      portalOpenRef.current = 0;
       beamVisibleRef.current = false;
-      setPortalOpen(0);
-      setBeamVisible(false);
-      setBeamProgress(0);
+      beamProgressRef.current = 0;
     } else if (introPhase === 'portal') {
-      lastPortalPushRef.current = 0;
-      lastBeamPushRef.current = 0;
+      portalOpenRef.current = 0;
       beamVisibleRef.current = false;
-      setPortalOpen(0);
-      setBeamVisible(false);
-      setBeamProgress(0);
+      beamProgressRef.current = 0;
     } else if (introPhase === 'warping') {
+      portalOpenRef.current = 1;
       beamVisibleRef.current = false;
-      setPortalOpen(1);
-      setBeamVisible(false);
+      beamProgressRef.current = 0;
     }
   }, [introPhase]);
 
   useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.05);
+    if (!active) {
+      wasActiveRef.current = false;
+      return;
+    }
+
+    const dt = Math.min(delta, 0.033);
     const t = state.clock.elapsedTime;
     const perspCam = camera as THREE.PerspectiveCamera;
+
+    const isMobile = size.width < 640;
+    const aspect = size.width / Math.max(size.height, 1);
+    const baseZ = isMobile
+      ? THREE.MathUtils.clamp(3.85 * (1.12 / Math.max(aspect, 0.56)), 5.0, 6.6)
+      : 3.85;
+    const baseX = isMobile ? 0.25 : 0.16;
+    const greetLookX = isMobile ? 0.1 : -0.1;
+
+    // On initial entry or Replay Intro, snap cleanly to the opening greeting pose
+    if (!wasActiveRef.current) {
+      wasActiveRef.current = true;
+      phaseStartRef.current = t;
+      warpCapturedRef.current = false;
+
+      if (introPhase === 'greeting') {
+        camera.position.set(baseX, 1.32, baseZ + 0.35);
+        lookTargetRef.current.set(greetLookX, 1.04, 0);
+        camera.lookAt(lookTargetRef.current);
+        perspCam.fov = DEFAULT_FOV;
+        perspCam.updateProjectionMatrix();
+        if (neoWrapRef.current) {
+          neoWrapRef.current.rotation.y = INTRO_NEO_ROT[1];
+        }
+      }
+    }
 
     if (phaseStartRef.current === null) {
       phaseStartRef.current = t;
@@ -158,26 +211,13 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
       );
     }
 
-    const isMobile = size.width < 640;
-    const aspect = size.width / Math.max(size.height, 1);
-    const baseZ = isMobile
-      ? THREE.MathUtils.clamp(3.85 * (1.12 / Math.max(aspect, 0.56)), 5.0, 6.6)
-      : 3.85;
-    const baseX = isMobile ? 0.25 : 0.16;
-
     if (introPhase === 'greeting') {
-      // Gentle slow push-in (baseZ + 0.35 -> baseZ) framing Neo + high-tech lab & Matrix rain
-      const greetProgress = THREE.MathUtils.clamp(elapsed / 2.5, 0, 1);
-      const greetEase = 1 - Math.pow(1 - greetProgress, 2);
+      // Smooth continuous C² ease (quintic smootherstep) push-in: zero jerky damping start
+      const greetEase = smootherstep(elapsed / 2.5);
       const greetZ = baseZ + 0.35 * (1 - greetEase);
 
-      desiredPosRef.current.set(baseX, 1.32, greetZ);
-      desiredLookRef.current.set(isMobile ? 0.1 : -0.1, 1.04, 0);
-
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredPosRef.current.x, 4.5, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredPosRef.current.y, 4.5, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredPosRef.current.z, 4.5, dt);
-      lookTargetRef.current.lerp(desiredLookRef.current, Math.min(dt * 4.5, 1));
+      camera.position.set(baseX, 1.32, greetZ);
+      lookTargetRef.current.set(greetLookX, 1.04, 0);
       camera.lookAt(lookTargetRef.current);
 
       if (Math.abs(perspCam.fov - DEFAULT_FOV) > 0.05) {
@@ -185,56 +225,64 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
         perspCam.updateProjectionMatrix();
       }
     } else if (introPhase === 'portal') {
-      // Gently frame Neo + his extended portal gun + swirling emerald portal
-      desiredPosRef.current.set(isMobile ? 0.34 : 0.28, 1.34, baseZ + (isMobile ? 0.25 : 0.16));
+      // Gentle pan/frame shift balancing Neo + glowing 3D Portal Gun + swirling emerald portal
+      desiredPosRef.current.set(
+        isMobile ? 0.34 : 0.28,
+        1.34,
+        baseZ + (isMobile ? 0.25 : 0.16),
+      );
       desiredLookRef.current.set(0.28, 1.16, 0.15);
 
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredPosRef.current.x, 4.2, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredPosRef.current.y, 4.2, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredPosRef.current.z, 4.2, dt);
-      lookTargetRef.current.lerp(desiredLookRef.current, Math.min(dt * 4.2, 1));
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredPosRef.current.x, 4.0, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredPosRef.current.y, 4.0, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredPosRef.current.z, 4.0, dt);
+      lookTargetRef.current.x = THREE.MathUtils.damp(lookTargetRef.current.x, desiredLookRef.current.x, 4.0, dt);
+      lookTargetRef.current.y = THREE.MathUtils.damp(lookTargetRef.current.y, desiredLookRef.current.y, 4.0, dt);
+      lookTargetRef.current.z = THREE.MathUtils.damp(lookTargetRef.current.z, desiredLookRef.current.z, 4.0, dt);
       camera.lookAt(lookTargetRef.current);
 
-      // At 0.55s into PortalShoot (steady aim beat), fire live PortalBeam from gunTipRef (1.05s duration)
-      if (elapsed >= 0.55) {
-        const rawBeam = THREE.MathUtils.clamp((elapsed - 0.55) / 1.05, 0, 1);
-        const shouldShow = rawBeam < 1;
-        if (shouldShow !== beamVisibleRef.current) {
-          beamVisibleRef.current = shouldShow;
-          setBeamVisible(shouldShow);
-        }
-        if (Math.abs(rawBeam - lastBeamPushRef.current) >= 0.025 || rawBeam === 1) {
-          lastBeamPushRef.current = rawBeam;
-          setBeamProgress(rawBeam);
-        }
+      if (Math.abs(perspCam.fov - DEFAULT_FOV) > 0.05) {
+        perspCam.fov = THREE.MathUtils.damp(perspCam.fov, DEFAULT_FOV, 6, dt);
+        perspCam.updateProjectionMatrix();
       }
 
-      // At 0.65s, tear open DimensionalPortal smoothly over 0.75s right where the emerald beam hits
+      // Beam fires cleanly 0.55s–1.55s straight out of Neo's portal gun nozzle (refs only)
+      if (elapsed >= 0.55 && elapsed < 1.55) {
+        beamVisibleRef.current = true;
+        beamProgressRef.current = THREE.MathUtils.clamp((elapsed - 0.55) / 1.0, 0, 1);
+      } else {
+        beamVisibleRef.current = false;
+        beamProgressRef.current = elapsed >= 1.55 ? 1 : 0;
+      }
+
+      // DimensionalPortal tears open smoothly starting at 0.65s over 0.75s (refs only)
       if (elapsed >= 0.65) {
         const rawOpen = THREE.MathUtils.clamp((elapsed - 0.65) / 0.75, 0, 1);
-        const easedOpen = 1 - Math.pow(1 - rawOpen, 3);
-        if (Math.abs(easedOpen - lastPortalPushRef.current) >= 0.03 || easedOpen === 1) {
-          lastPortalPushRef.current = easedOpen;
-          setPortalOpen(easedOpen);
-        }
+        portalOpenRef.current = 1 - Math.pow(1 - rawOpen, 3);
+      } else {
+        portalOpenRef.current = 0;
       }
     } else if (introPhase === 'warping') {
-      // Smoothly swoop & accelerate straight into the swirling emerald portal (1.1s duration)
-      const progress = THREE.MathUtils.clamp(elapsed / 1.02, 0, 1);
-      const easeIn = progress * progress;
-      const dampLambda = 4.2 + easeIn * 7.2;
+      if (!warpCapturedRef.current) {
+        warpCapturedRef.current = true;
+        warpStartPosRef.current.copy(camera.position);
+        warpStartLookRef.current.copy(lookTargetRef.current);
+        warpStartFovRef.current = perspCam.fov;
+      }
 
-      desiredPosRef.current.set(INTRO_PORTAL_POS[0], INTRO_PORTAL_POS[1], INTRO_PORTAL_POS[2] + 0.08);
-      desiredLookRef.current.set(INTRO_PORTAL_POS[0], INTRO_PORTAL_POS[1], INTRO_PORTAL_POS[2] - 1.2);
+      // Smooth power ease-in acceleration (t^2.6) straight through [1.18, 1.38, 0.45] with FOV 42 -> 74
+      const u = THREE.MathUtils.clamp(elapsed / 1.1, 0, 1);
+      const easeIn = Math.pow(u, 2.6);
 
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredPosRef.current.x, dampLambda, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredPosRef.current.y, dampLambda, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredPosRef.current.z, dampLambda, dt);
-      lookTargetRef.current.lerp(desiredLookRef.current, Math.min(dt * dampLambda, 1));
+      camera.position.lerpVectors(warpStartPosRef.current, _warpEndPos, easeIn);
+      lookTargetRef.current.lerpVectors(warpStartLookRef.current, _warpEndLook, easeIn);
       camera.lookAt(lookTargetRef.current);
 
-      perspCam.fov = THREE.MathUtils.damp(perspCam.fov, WARP_FOV, 4.4 + easeIn * 4.2, dt);
+      perspCam.fov = THREE.MathUtils.lerp(warpStartFovRef.current, WARP_FOV, easeIn);
       perspCam.updateProjectionMatrix();
+
+      portalOpenRef.current = 1;
+      beamVisibleRef.current = false;
     }
   });
 
@@ -242,9 +290,6 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
 
   return (
     <group name="intro-studio-stage">
-      <color attach="background" args={['#090d14']} />
-      <fog attach="fog" args={['#090d14', 9.5, 22]} />
-
       {/* Offline dark high-tech studio Environment */}
       <Environment resolution={256} frames={1} environmentIntensity={0.62}>
         <Lightformer
@@ -291,17 +336,9 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
       <directionalLight position={[0, 3.2, -3.5]} intensity={1.1} color="#34d399" />
 
       {/* Dark high-tech coding lab with servers, desks & Matrix code rain */}
-      <IntroTechLab />
-      <ContactShadows
-        position={[0, 0.005, 0]}
-        opacity={0.5}
-        scale={6}
-        blur={2.2}
-        far={3.5}
-        color="#000000"
-      />
+      <IntroTechLab active={active} />
 
-      {/* Neo standing on the left of frame */}
+      {/* Neo standing on the left of frame (casts real-time directional shadow onto floor) */}
       <Suspense fallback={null}>
         <group ref={neoWrapRef} position={INTRO_NEO_POS} rotation={INTRO_NEO_ROT}>
           <NeoCharacter
@@ -316,28 +353,29 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
         <ModelReadySignal onReady={onModelReady} />
       </Suspense>
 
-      {/* Portal beam shooting live straight out of Neo's portal gun nozzle */}
+      {/* Portal beam shooting live straight out of Neo's portal gun nozzle via refs */}
       <PortalBeam
         origin={INTRO_FALLBACK_TIP}
         originRef={gunTipRef}
         target={INTRO_PORTAL_POS}
-        visible={beamVisible}
-        progress={beamProgress}
+        visibleRef={beamVisibleRef}
+        progressRef={beamProgressRef}
       />
 
-      {/* Swirling Rick-style emerald dimensional portal opening beside Neo */}
+      {/* Swirling Rick-style emerald dimensional portal driven 100% by ref */}
       <DimensionalPortal
         position={INTRO_PORTAL_POS}
         rotation={[0, -0.22, 0]}
         radius={1.18}
-        openProgress={portalOpen}
-        active={introPhase === 'portal' || introPhase === 'warping'}
+        openProgressRef={portalOpenRef}
+        active={active && (introPhase === 'portal' || introPhase === 'warping')}
       />
     </group>
   );
 }
 
 interface TownStageProps {
+  active: boolean;
   isNight: boolean;
   buildings: TownBuilding[];
   selectedBuildingId: string | null;
@@ -348,10 +386,10 @@ interface TownStageProps {
   onSelectBuilding: (id: string) => void;
   onHoverBuilding: (id: string | null) => void;
   onSelectNeo: () => void;
-  onModelReady: () => void;
 }
 
 function TownStage({
+  active,
   isNight,
   buildings,
   selectedBuildingId,
@@ -362,32 +400,76 @@ function TownStage({
   onSelectBuilding,
   onHoverBuilding,
   onSelectNeo,
-  onModelReady,
 }: TownStageProps) {
   const { camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const townNeoWrapRef = useRef<THREE.Group>(null);
   const gunTipRef = useRef(new THREE.Vector3(...TOWN_FALLBACK_TIP));
 
-  const activeGoalRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
+  const activeGoalRef = useRef<{
+    pos: THREE.Vector3;
+    target: THREE.Vector3;
+    lambda: number;
+  } | null>(null);
   const lastGoalIdRef = useRef<number | null>(null);
+  const arrivalSetupDoneRef = useRef(false);
 
-  // Position camera directly at TOWN_OVERVIEW_CAMERA when entering town
-  useEffect(() => {
-    const perspCam = camera as THREE.PerspectiveCamera;
-    perspCam.fov = DEFAULT_FOV;
-    perspCam.updateProjectionMatrix();
+  // Town portal & beam driven 100% through mutable refs — ZERO setState in useFrame
+  const townPortalOpenRef = useRef(0);
+  const townBeamVisibleRef = useRef(false);
+  const townBeamProgressRef = useRef(0);
+  const shotStartRef = useRef<number | null>(null);
 
-    camera.position.set(...TOWN_OVERVIEW_CAMERA.position);
-    if (controlsRef.current) {
-      controlsRef.current.target.set(...TOWN_OVERVIEW_CAMERA.target);
-      controlsRef.current.update();
-    } else {
-      camera.lookAt(...TOWN_OVERVIEW_CAMERA.target);
+  // On exact warping -> town reveal, launch velocity-matched arrival glide
+  useLayoutEffect(() => {
+    if (!active) {
+      arrivalSetupDoneRef.current = false;
+      activeGoalRef.current = null;
+      return;
     }
 
-    activeGoalRef.current = null;
-  }, [camera]);
+    if (arrivalSetupDoneRef.current) return;
+    arrivalSetupDoneRef.current = true;
+
+    const perspCam = camera as THREE.PerspectiveCamera;
+    perspCam.fov = TOWN_ARRIVAL_FOV;
+    perspCam.updateProjectionMatrix();
+
+    camera.position.set(...TOWN_ARRIVAL_POS);
+    if (controlsRef.current) {
+      controlsRef.current.target.set(...TOWN_ARRIVAL_TARGET);
+      controlsRef.current.update();
+    } else {
+      camera.lookAt(...TOWN_ARRIVAL_TARGET);
+    }
+
+    activeGoalRef.current = {
+      pos: new THREE.Vector3(...TOWN_OVERVIEW_CAMERA.position),
+      target: new THREE.Vector3(...TOWN_OVERVIEW_CAMERA.target),
+      lambda: 3.4,
+    };
+  }, [active, camera]);
+
+  // Ensure OrbitControls target matches arrival look point as soon as it mounts
+  useEffect(() => {
+    if (!active) return;
+    const controls = controlsRef.current;
+    if (!controls) return;
+
+    if (activeGoalRef.current && activeGoalRef.current.lambda === 3.4) {
+      controls.target.set(...TOWN_ARRIVAL_TARGET);
+      controls.update();
+    }
+
+    // Cancel any active fly-to / arrival glide immediately when user interacts
+    const handleStart = () => {
+      activeGoalRef.current = null;
+    };
+    controls.addEventListener('start', handleStart);
+    return () => {
+      controls.removeEventListener('start', handleStart);
+    };
+  }, [active]);
 
   // Apply new fly-to goal when cameraGoal prop updates
   useEffect(() => {
@@ -397,53 +479,22 @@ function TownStage({
     activeGoalRef.current = {
       pos: new THREE.Vector3(...cameraGoal.position),
       target: new THREE.Vector3(...cameraGoal.target),
+      lambda: 5.2,
     };
   }, [cameraGoal]);
 
-  // Cancel any active fly-to immediately when the user drags, pinches, or scrolls
+  // Reset temporary town portal & beam refs when Neo changes gesture
   useEffect(() => {
-    const controls = controlsRef.current;
-    if (!controls) return;
-    const handleStart = () => {
-      activeGoalRef.current = null;
-    };
-    controls.addEventListener('start', handleStart);
-    return () => {
-      controls.removeEventListener('start', handleStart);
-    };
-  }, []);
-
-  // Temporary town portal & beam when user triggers PortalShoot in NeoGestureBar
-  const [townPortalOpen, setTownPortalOpen] = useState(0);
-  const [townPortalActive, setTownPortalActive] = useState(false);
-  const [townBeamVisible, setTownBeamVisible] = useState(false);
-  const [townBeamProgress, setTownBeamProgress] = useState(0);
-  const shotStartRef = useRef<number | null>(null);
-  const townBeamVisibleRef = useRef(false);
-  const lastShotPushRef = useRef(0);
-
-  useEffect(() => {
-    if (neoGesture === 'PortalShoot') {
-      shotStartRef.current = null;
-      townBeamVisibleRef.current = false;
-      lastShotPushRef.current = 0;
-      setTownPortalActive(true);
-      setTownPortalOpen(0);
-      setTownBeamVisible(false);
-      setTownBeamProgress(0);
-    } else {
-      shotStartRef.current = null;
-      townBeamVisibleRef.current = false;
-      lastShotPushRef.current = 0;
-      setTownBeamVisible(false);
-      setTownBeamProgress(0);
-      setTownPortalOpen(0);
-      setTownPortalActive(false);
-    }
+    shotStartRef.current = null;
+    townBeamVisibleRef.current = false;
+    townBeamProgressRef.current = 0;
+    townPortalOpenRef.current = 0;
   }, [neoGesture]);
 
   useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.05);
+    if (!active) return;
+
+    const dt = Math.min(delta, 0.033);
     const t = state.clock.elapsedTime;
     const perspCam = camera as THREE.PerspectiveCamera;
 
@@ -458,17 +509,20 @@ function TownStage({
       );
     }
 
-    // Ensure FOV settles back to crisp 42
-    if (Math.abs(perspCam.fov - DEFAULT_FOV) > 0.05) {
-      perspCam.fov = THREE.MathUtils.damp(perspCam.fov, DEFAULT_FOV, 6.5, dt);
+    // Smoothly decelerate arrival FOV (54 -> 42) or keep settled at crisp 42
+    if (Math.abs(perspCam.fov - DEFAULT_FOV) > 0.04) {
+      perspCam.fov = THREE.MathUtils.damp(perspCam.fov, DEFAULT_FOV, 3.4, dt);
+      perspCam.updateProjectionMatrix();
+    } else if (perspCam.fov !== DEFAULT_FOV) {
+      perspCam.fov = DEFAULT_FOV;
       perspCam.updateProjectionMatrix();
     }
 
-    // Smooth interruptible camera fly-to
+    // Smooth interruptible camera arrival glide & building fly-to
     const goal = activeGoalRef.current;
     const controls = controlsRef.current;
     if (goal && controls) {
-      const lambda = 5.2;
+      const lambda = goal.lambda;
       camera.position.x = THREE.MathUtils.damp(camera.position.x, goal.pos.x, lambda, dt);
       camera.position.y = THREE.MathUtils.damp(camera.position.y, goal.pos.y, lambda, dt);
       camera.position.z = THREE.MathUtils.damp(camera.position.z, goal.pos.z, lambda, dt);
@@ -488,7 +542,7 @@ function TownStage({
       }
     }
 
-    // Drive temporary town portal + live muzzle-tracked beam while Neo plays PortalShoot
+    // Drive temporary town portal + live muzzle-tracked beam strictly via refs
     if (neoGesture === 'PortalShoot') {
       if (shotStartRef.current === null) {
         shotStartRef.current = t;
@@ -496,33 +550,27 @@ function TownStage({
       const elapsed = t - shotStartRef.current;
 
       if (elapsed >= 0.42 && elapsed < 1.32) {
-        if (!townBeamVisibleRef.current) {
-          townBeamVisibleRef.current = true;
-          setTownBeamVisible(true);
-        }
-        const rawBeam = THREE.MathUtils.clamp((elapsed - 0.42) / 0.85, 0, 1);
-        if (Math.abs(rawBeam - lastShotPushRef.current) >= 0.025 || rawBeam === 1) {
-          lastShotPushRef.current = rawBeam;
-          setTownBeamProgress(rawBeam);
-        }
-      } else if (elapsed >= 1.32 && townBeamVisibleRef.current) {
+        townBeamVisibleRef.current = true;
+        townBeamProgressRef.current = THREE.MathUtils.clamp((elapsed - 0.42) / 0.85, 0, 1);
+      } else {
         townBeamVisibleRef.current = false;
-        setTownBeamVisible(false);
+        townBeamProgressRef.current = elapsed >= 1.32 ? 1 : 0;
       }
 
       if (elapsed >= 0.52 && elapsed < 2.85) {
-        setTownPortalOpen((prev) => (prev === 1 ? prev : 1));
-      } else if (elapsed >= 2.85 && townPortalOpen !== 0) {
-        setTownPortalOpen(0);
+        const rawOpen = THREE.MathUtils.clamp((elapsed - 0.52) / 0.48, 0, 1);
+        townPortalOpenRef.current = 1 - Math.pow(1 - rawOpen, 3);
+      } else {
+        townPortalOpenRef.current = 0;
       }
     }
   });
 
   return (
     <group name="town-world-stage">
-      <TownEnvironment isNight={isNight} active />
+      <TownEnvironment isNight={isNight} active={active} />
 
-      <TownPortalPad position={TOWN_PAD_POS} active isNight={isNight} />
+      <TownPortalPad position={TOWN_PAD_POS} active={active} isNight={isNight} />
 
       <SceneErrorBoundary>
         <Suspense fallback={null}>
@@ -545,13 +593,12 @@ function TownStage({
               gesture={neoGesture}
               scale={1.15}
               showPortalGun={neoGesture === 'PortalShoot'}
-              clickable
+              clickable={active}
               onSelect={onSelectNeo}
               gunTipRef={gunTipRef}
-              enableHeadLook={neoGesture === 'Idle'}
+              enableHeadLook={active && neoGesture === 'Idle'}
             />
           </group>
-          <ModelReadySignal onReady={onModelReady} />
         </Suspense>
       </SceneErrorBoundary>
 
@@ -559,35 +606,229 @@ function TownStage({
         origin={TOWN_FALLBACK_TIP}
         originRef={gunTipRef}
         target={TOWN_PORTAL_POS}
-        visible={townBeamVisible}
-        progress={townBeamProgress}
+        visibleRef={townBeamVisibleRef}
+        progressRef={townBeamProgressRef}
       />
 
       <DimensionalPortal
         position={TOWN_PORTAL_POS}
         rotation={[0, 0, 0]}
         radius={1.55}
-        openProgress={townPortalOpen}
-        active={townPortalActive}
+        openProgressRef={townPortalOpenRef}
+        active={active && neoGesture === 'PortalShoot'}
       />
 
-      <OrbitControls
-        ref={controlsRef}
-        makeDefault
-        enableDamping
-        dampingFactor={0.06}
-        minDistance={5}
-        maxDistance={68}
-        maxPolarAngle={Math.PI / 2.22}
-        minPolarAngle={0.18}
-        panSpeed={0.85}
-      />
+      {active && (
+        <OrbitControls
+          ref={controlsRef}
+          makeDefault
+          enableDamping
+          dampingFactor={0.06}
+          minDistance={5}
+          maxDistance={68}
+          maxPolarAngle={Math.PI / 2.22}
+          minPolarAngle={0.18}
+          panSpeed={0.85}
+        />
+      )}
     </group>
   );
 }
 
+interface StageSyncAndPrewarmProps {
+  inTown: boolean;
+  mountTown: boolean;
+  isNight: boolean;
+  introGroupRef: React.RefObject<THREE.Group | null>;
+  townGroupRef: React.RefObject<THREE.Group | null>;
+}
+
+/**
+ * Keeps scene.background, scene.fog, and scene.environment cleanly isolated
+ * between the dark intro studio and the sunlit/night town while both stages
+ * stay resident in GPU memory. Also executes one off-peak gl.compile() and
+ * staggered gl.initTexture() uploads during the intro greeting so portal entry
+ * has 0ms shader/texture hitch.
+ */
+function StageSyncAndPrewarm({
+  inTown,
+  mountTown,
+  isNight,
+  introGroupRef,
+  townGroupRef,
+}: StageSyncAndPrewarmProps) {
+  const { gl, scene, camera } = useThree();
+
+  const introBg = useMemo(() => new THREE.Color(INTRO_BG_HEX), []);
+  const introFog = useMemo(() => new THREE.Fog(INTRO_BG_HEX, 9.5, 22), []);
+  const townBg = useMemo(() => new THREE.Color(DAY_HORIZON_HEX), []);
+  const townFog = useMemo(() => new THREE.Fog(DAY_HORIZON_HEX, 44, 118), []);
+  const dayHorizon = useMemo(() => new THREE.Color(DAY_HORIZON_HEX), []);
+  const nightHorizon = useMemo(() => new THREE.Color(NIGHT_HORIZON_HEX), []);
+
+  const introEnvRef = useRef<THREE.Texture | null>(null);
+  const townEnvRef = useRef<THREE.Texture | null>(null);
+  const precompiledRef = useRef(false);
+
+  // Immediately enforce correct background/fog/environment before paint on mount & stage flip
+  useLayoutEffect(() => {
+    if (!inTown) {
+      if (mountTown && scene.environment && scene.environment !== introEnvRef.current) {
+        townEnvRef.current = scene.environment;
+      }
+      scene.background = introBg;
+      scene.fog = introFog;
+      if (introEnvRef.current) {
+        scene.environment = introEnvRef.current;
+      }
+    } else {
+      const targetColor = isNight ? nightHorizon : dayHorizon;
+      townBg.copy(targetColor);
+      townFog.color.copy(targetColor);
+      scene.background = townBg;
+      scene.fog = townFog;
+      if (townEnvRef.current) {
+        scene.environment = townEnvRef.current;
+      }
+    }
+  }, [inTown, mountTown, isNight, scene, introBg, introFog, townBg, townFog, dayHorizon, nightHorizon]);
+
+  // Runs AFTER both IntroStage & TownStage useFrames: preserves crisp atmosphere & PMREM isolation
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.033);
+
+    if (!mountTown) {
+      if (scene.environment) {
+        introEnvRef.current = scene.environment;
+      }
+      scene.background = introBg;
+      scene.fog = introFog;
+      return;
+    }
+
+    if (!inTown) {
+      if (scene.environment && scene.environment !== introEnvRef.current) {
+        townEnvRef.current = scene.environment;
+        if (introEnvRef.current) {
+          scene.environment = introEnvRef.current;
+        }
+      }
+      if (scene.background !== introBg) scene.background = introBg;
+      if (scene.fog !== introFog) scene.fog = introFog;
+    } else {
+      if (townEnvRef.current && scene.environment === introEnvRef.current) {
+        scene.environment = townEnvRef.current;
+      } else if (scene.environment && scene.environment !== introEnvRef.current) {
+        townEnvRef.current = scene.environment;
+      }
+      if (scene.background !== townBg) scene.background = townBg;
+      if (scene.fog !== townFog) scene.fog = townFog;
+
+      const lerpSpeed = 1 - Math.exp(-4.2 * dt);
+      const targetColor = isNight ? nightHorizon : dayHorizon;
+      townBg.lerp(targetColor, lerpSpeed);
+      townFog.color.lerp(targetColor, lerpSpeed);
+    }
+  });
+
+  // Off-peak single gl.compile(scene, camera) + staggered VRAM texture upload right after TownStage mounts hidden
+  useEffect(() => {
+    if (!mountTown || inTown || precompiledRef.current) return;
+
+    let cancelled = false;
+    let rafId = 0;
+    const textureQueue: THREE.Texture[] = [];
+    const seen = new Set<string>();
+
+    const pushTex = (tex: unknown) => {
+      if (tex instanceof THREE.Texture && !seen.has(tex.uuid)) {
+        seen.add(tex.uuid);
+        textureQueue.push(tex);
+      }
+    };
+
+    const uploadBatch = () => {
+      if (cancelled || textureQueue.length === 0) return;
+      if (typeof gl.initTexture === 'function') {
+        const batchSize = 2;
+        for (let i = 0; i < batchSize && textureQueue.length > 0; i++) {
+          const tex = textureQueue.shift()!;
+          try {
+            gl.initTexture(tex);
+          } catch {
+            // Safe fallback if a texture was disposed
+          }
+        }
+      }
+      if (textureQueue.length > 0 && !cancelled) {
+        rafId = window.requestAnimationFrame(uploadBatch);
+      }
+    };
+
+    // Wait one animation frame so all TownStage child meshes & materials are committed
+    rafId = window.requestAnimationFrame(() => {
+      if (cancelled || precompiledRef.current) return;
+      const townGroup = townGroupRef.current;
+      const introGroup = introGroupRef.current;
+      if (!townGroup) return;
+
+      precompiledRef.current = true;
+
+      const prevTownVis = townGroup.visible;
+      const prevIntroVis = introGroup ? introGroup.visible : true;
+      const prevEnv = scene.environment;
+      const prevBg = scene.background;
+      const prevFog = scene.fog;
+
+      try {
+        // Three.js gl.compile skips invisible objects; flip synchronously inside rAF before paint
+        townGroup.visible = true;
+        if (introGroup) introGroup.visible = false;
+        if (townEnvRef.current) scene.environment = townEnvRef.current;
+        gl.compile(scene, camera);
+      } catch (err) {
+        console.warn('Town shader precompile skipped:', err);
+      } finally {
+        townGroup.visible = prevTownVis;
+        if (introGroup) introGroup.visible = prevIntroVis;
+        scene.environment = prevEnv;
+        scene.background = prevBg;
+        scene.fog = prevFog;
+      }
+
+      // Queue unique PBR & material textures for staggered GPU upload (2 textures/frame)
+      townGroup.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.material) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          const m = mat as THREE.MeshStandardMaterial;
+          pushTex(m.map);
+          pushTex(m.bumpMap);
+          pushTex(m.roughnessMap);
+          pushTex(m.normalMap);
+          pushTex(m.emissiveMap);
+          pushTex(m.alphaMap);
+        }
+      });
+
+      if (textureQueue.length > 0 && !cancelled) {
+        rafId = window.requestAnimationFrame(uploadBatch);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [mountTown, inTown, gl, scene, camera, introGroupRef, townGroupRef]);
+
+  return null;
+}
+
 export function SteigerWorldCanvas({
   introPhase,
+  texturesWarm,
   isNight,
   buildings,
   selectedBuildingId,
@@ -600,39 +841,67 @@ export function SteigerWorldCanvas({
   onModelReady,
 }: SteigerWorldCanvasProps) {
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const introGroupRef = useRef<THREE.Group | null>(null);
+  const townGroupRef = useRef<THREE.Group | null>(null);
+
   const inTown = introPhase === 'town';
+  const mountTown = texturesWarm || inTown;
 
   return (
     <div className="relative w-full h-full">
       <Canvas
         shadows="percentage"
-        dpr={[1, 2]}
+        dpr={[1, 1.5]}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
-        camera={{ position: [0, 1.35, 3.8], fov: DEFAULT_FOV, near: 0.1, far: 180 }}
+        camera={{ position: [0.16, 1.32, 4.2], fov: DEFAULT_FOV, near: 0.1, far: 180 }}
       >
-        {inTown ? (
-          <TownStage
-            isNight={isNight}
-            buildings={buildings}
-            selectedBuildingId={selectedBuildingId}
-            hoveredBuildingId={hoveredBuildingId}
-            neoGesture={neoGesture}
-            cameraGoal={cameraGoal}
-            overlayRef={overlayRef}
-            onSelectBuilding={onSelectBuilding}
-            onHoverBuilding={onHoverBuilding}
-            onSelectNeo={onSelectNeo}
+        <group ref={introGroupRef} visible={!inTown}>
+          <IntroStage
+            introPhase={introPhase}
+            active={!inTown}
             onModelReady={onModelReady}
           />
-        ) : (
-          <IntroStage introPhase={introPhase} onModelReady={onModelReady} />
+        </group>
+
+        {mountTown && (
+          <group ref={townGroupRef} visible={inTown}>
+            <TownStage
+              active={inTown}
+              isNight={isNight}
+              buildings={buildings}
+              selectedBuildingId={selectedBuildingId}
+              hoveredBuildingId={hoveredBuildingId}
+              neoGesture={neoGesture}
+              cameraGoal={cameraGoal}
+              overlayRef={overlayRef}
+              onSelectBuilding={onSelectBuilding}
+              onHoverBuilding={onHoverBuilding}
+              onSelectNeo={onSelectNeo}
+            />
+          </group>
         )}
+
+        <StageSyncAndPrewarm
+          inTown={inTown}
+          mountTown={mountTown}
+          isNight={isNight}
+          introGroupRef={introGroupRef}
+          townGroupRef={townGroupRef}
+        />
       </Canvas>
 
-      {/* Dedicated overlay layer for Drei <Html portal={overlayRef}> labels */}
+      {/* Dedicated overlay layer for Drei <Html portal={overlayRef}> labels (hidden during intro) */}
       <div
         ref={overlayRef}
-        style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 10 }}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          pointerEvents: 'none',
+          zIndex: 10,
+          opacity: inTown ? 1 : 0,
+          visibility: inTown ? 'visible' : 'hidden',
+          transition: 'opacity 320ms ease-out',
+        }}
       />
     </div>
   );

@@ -141,12 +141,12 @@ interface SharedMaterials {
   velvetRed: THREE.MeshStandardMaterial;
   rubberBlack: THREE.MeshStandardMaterial;
   // Glazing & emissives
-  windowGlass: THREE.MeshPhysicalMaterial;
-  frostedLounge: THREE.MeshPhysicalMaterial;
-  clearGlass: THREE.MeshPhysicalMaterial;
-  stainedAmber: THREE.MeshPhysicalMaterial;
-  stainedBlue: THREE.MeshPhysicalMaterial;
-  stainedEmerald: THREE.MeshPhysicalMaterial;
+  windowGlass: THREE.MeshStandardMaterial;
+  frostedLounge: THREE.MeshStandardMaterial;
+  clearGlass: THREE.MeshStandardMaterial;
+  stainedAmber: THREE.MeshStandardMaterial;
+  stainedBlue: THREE.MeshStandardMaterial;
+  stainedEmerald: THREE.MeshStandardMaterial;
   screenGlow: THREE.MeshStandardMaterial;
   sconceGlow: THREE.MeshStandardMaterial;
   marqueeBulb: THREE.MeshStandardMaterial;
@@ -183,8 +183,8 @@ function FacadeSign({
 
   const texture = useMemo(() => {
     const canvas = document.createElement('canvas');
-    const w = 512;
-    const h = 128;
+    const w = 256;
+    const h = 64;
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
@@ -201,34 +201,34 @@ function FacadeSign({
       ctx.fillRect(0, 0, w, h);
 
       ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(8, 8, w - 16, h - 16);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(4, 4, w - 8, h - 8);
 
       if (accentColor) {
         ctx.fillStyle = accentColor;
-        ctx.fillRect(10, h - 16, w - 20, 7);
+        ctx.fillRect(5, h - 8, w - 10, 4);
       }
 
-      const maxTextWidth = w - 56;
+      const maxTextWidth = w - 28;
       const hasSub = clampedSub.length > 0 && height >= 0.34;
-      let fontSize = hasSub ? 46 : 56;
+      let fontSize = hasSub ? 23 : 28;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      while (fontSize > 24) {
+      while (fontSize > 12) {
         ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif`;
         if (ctx.measureText(clampedText).width <= maxTextWidth) break;
-        fontSize -= 2;
+        fontSize -= 1;
       }
 
       ctx.fillStyle = textColor;
-      const titleY = hasSub ? (accentColor ? 48 : 50) : accentColor ? 58 : 64;
+      const titleY = hasSub ? (accentColor ? 24 : 25) : accentColor ? 29 : 32;
       ctx.fillText(clampedText, w / 2, titleY, maxTextWidth);
 
       if (hasSub) {
-        ctx.font = `600 21px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif`;
+        ctx.font = `600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif`;
         ctx.fillStyle = 'rgba(248, 250, 252, 0.74)';
-        ctx.fillText(clampedSub, w / 2, accentColor ? 90 : 94, maxTextWidth);
+        ctx.fillText(clampedSub, w / 2, accentColor ? 45 : 47, maxTextWidth);
       }
     }
 
@@ -3157,54 +3157,53 @@ export function TownBuildings({
         roughness: 0.9,
         metalness: 0.05,
       }),
-      windowGlass: new THREE.MeshPhysicalMaterial({
+      windowGlass: new THREE.MeshStandardMaterial({
         color: '#9ebfd6',
         emissive: '#fbbf24',
         emissiveIntensity: 0.08,
-        roughness: 0.08,
-        metalness: 0.16,
-        reflectivity: 0.9,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.06,
+        roughness: 0.14,
+        metalness: 0.38,
+        envMapIntensity: 1.45,
       }),
-      frostedLounge: new THREE.MeshPhysicalMaterial({
+      frostedLounge: new THREE.MeshStandardMaterial({
         color: '#fde68a',
         emissive: '#f59e0b',
         emissiveIntensity: 0.35,
-        roughness: 0.24,
-        metalness: 0.08,
+        roughness: 0.14,
+        metalness: 0.38,
+        envMapIntensity: 1.45,
       }),
-      clearGlass: new THREE.MeshPhysicalMaterial({
+      clearGlass: new THREE.MeshStandardMaterial({
         color: '#cbd5e1',
         transparent: true,
         opacity: 0.36,
-        roughness: 0.08,
-        metalness: 0.12,
-        reflectivity: 0.9,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
-        transmission: 0,
+        roughness: 0.14,
+        metalness: 0.38,
+        envMapIntensity: 1.45,
       }),
-      stainedAmber: new THREE.MeshPhysicalMaterial({
+      stainedAmber: new THREE.MeshStandardMaterial({
         color: '#f59e0b',
         emissive: '#fbbf24',
         emissiveIntensity: 0.28,
         roughness: 0.14,
-        metalness: 0.12,
+        metalness: 0.38,
+        envMapIntensity: 1.45,
       }),
-      stainedBlue: new THREE.MeshPhysicalMaterial({
+      stainedBlue: new THREE.MeshStandardMaterial({
         color: '#3b82f6',
         emissive: '#60a5fa',
         emissiveIntensity: 0.28,
         roughness: 0.14,
-        metalness: 0.12,
+        metalness: 0.38,
+        envMapIntensity: 1.45,
       }),
-      stainedEmerald: new THREE.MeshPhysicalMaterial({
+      stainedEmerald: new THREE.MeshStandardMaterial({
         color: '#10b981',
         emissive: '#34d399',
         emissiveIntensity: 0.26,
         roughness: 0.14,
-        metalness: 0.12,
+        metalness: 0.38,
+        envMapIntensity: 1.45,
       }),
       screenGlow: new THREE.MeshStandardMaterial({
         color: '#dbeafe',

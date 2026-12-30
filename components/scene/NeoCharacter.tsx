@@ -25,9 +25,12 @@ export interface NeoCharacterProps {
 const _tmpTargetMat = new THREE.Matrix4();
 const _tmpParentInvMat = new THREE.Matrix4();
 const _tmpLocalMat = new THREE.Matrix4();
-const _tmpLocalPos = new THREE.Vector3();
-const _tmpLocalQuat = new THREE.Quaternion();
-const _tmpLocalScale = new THREE.Vector3();
+const _tmpHandPos = new THREE.Vector3();
+const _tmpHandQuat = new THREE.Quaternion();
+const _tmpHandScale = new THREE.Vector3();
+const _tmpHolsterPos = new THREE.Vector3();
+const _tmpHolsterQuat = new THREE.Quaternion();
+const _tmpHolsterScale = new THREE.Vector3();
 
 // Hand.R grip offset: center of palm/fingers (+Y extends ~0.135m from wrist, +Z faces UP toward sky)
 const HAND_OFFSET_MAT = new THREE.Matrix4().compose(
@@ -75,7 +78,7 @@ function PortalGunGroup({ tipRef, active }: PortalGunGroupProps) {
   const lightRef = useRef<THREE.PointLight>(null);
 
   useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.05);
+    const dt = Math.min(delta, 0.033);
     const t = state.clock.elapsedTime;
     const pulse = 1 + Math.sin(t * (active ? 8.5 : 2.8)) * (active ? 0.18 : 0.08);
 
@@ -359,6 +362,7 @@ export function NeoCharacter({
   const gunGroupRef = useRef<THREE.Group>(null);
   const localTipRef = useRef<THREE.Group | null>(null);
   const activeActionRef = useRef<THREE.AnimationAction | null>(null);
+  const drawBlendRef = useRef(showPortalGun ? 1 : 0);
   const [hovered, setHovered] = useState(false);
 
   const { scene, animations } = useGLTF(NEO_MODEL_URL);
@@ -393,7 +397,7 @@ export function NeoCharacter({
     };
   }, [hovered, clickable]);
 
-  // Smoothly cross-fade between Idle, Wave, PortalShoot, and Dance clips
+  // Velocity-matched cross-fade between Idle, Wave, PortalShoot, and Dance clips
   useEffect(() => {
     if (!actions) return;
 
@@ -401,11 +405,11 @@ export function NeoCharacter({
     if (!targetAction) return;
 
     const prevAction = activeActionRef.current;
-    if (prevAction && prevAction !== targetAction) {
-      prevAction.fadeOut(0.22);
-    }
 
-    targetAction.reset();
+    targetAction.enabled = true;
+    targetAction.setEffectiveTimeScale(1);
+    targetAction.setEffectiveWeight(1);
+
     if (gesture === 'PortalShoot') {
       targetAction.setLoop(THREE.LoopOnce, 1);
       targetAction.clampWhenFinished = true;
@@ -413,7 +417,15 @@ export function NeoCharacter({
       targetAction.setLoop(THREE.LoopRepeat, Infinity);
       targetAction.clampWhenFinished = false;
     }
-    targetAction.fadeIn(0.22).play();
+
+    if (prevAction && prevAction !== targetAction) {
+      targetAction.reset().play();
+      prevAction.crossFadeTo(targetAction, 0.36, true);
+    } else if (!prevAction) {
+      targetAction.reset().fadeIn(0.24).play();
+    } else {
+      targetAction.reset().play();
+    }
 
     activeActionRef.current = targetAction;
   }, [actions, gesture]);
@@ -426,7 +438,7 @@ export function NeoCharacter({
   }, []);
 
   useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.05);
+    const dt = Math.min(delta, 0.033);
 
     // Subtle natural cursor head-tracking while standing Idle
     if (enableHeadLook && gesture === 'Idle' && headBone) {
@@ -436,26 +448,39 @@ export function NeoCharacter({
       headBone.rotation.x = THREE.MathUtils.damp(headBone.rotation.x, targetPitch, 4.5, dt);
     }
 
-    // Track portal gun directly from live bone world matrix (zero R3F createPortal fragility!)
+    // Smoothly interpolate portal gun between hip holster (0) and right-hand grip (1)
+    drawBlendRef.current = THREE.MathUtils.damp(
+      drawBlendRef.current,
+      showPortalGun ? 1 : 0,
+      9.5,
+      dt,
+    );
+    const blend = drawBlendRef.current;
+
+    // Track portal gun directly from live bone world matrices in local groupRef space
     const gunGroup = gunGroupRef.current;
     const parent = groupRef.current;
-    const activeBone = showPortalGun && handBone ? handBone : hipsBone ?? handBone;
-    if (gunGroup && parent && activeBone) {
-      const offsetMat = showPortalGun && handBone ? HAND_OFFSET_MAT : HOLSTER_OFFSET_MAT;
-
-      activeBone.updateWorldMatrix(true, false);
+    if (gunGroup && parent && (handBone || hipsBone)) {
       parent.updateWorldMatrix(true, false);
-
-      // Convert bone world matrix + local offset into NeoCharacter local space
-      // so parent position, rotation, AND scale never desync!
-      _tmpTargetMat.multiplyMatrices(activeBone.matrixWorld, offsetMat);
       _tmpParentInvMat.copy(parent.matrixWorld).invert();
-      _tmpLocalMat.multiplyMatrices(_tmpParentInvMat, _tmpTargetMat);
-      _tmpLocalMat.decompose(_tmpLocalPos, _tmpLocalQuat, _tmpLocalScale);
 
-      gunGroup.position.copy(_tmpLocalPos);
-      gunGroup.quaternion.copy(_tmpLocalQuat);
-      gunGroup.scale.copy(_tmpLocalScale);
+      const holsterBone = hipsBone ?? handBone!;
+      const holsterOffset = hipsBone ? HOLSTER_OFFSET_MAT : HAND_OFFSET_MAT;
+      holsterBone.updateWorldMatrix(true, false);
+      _tmpTargetMat.multiplyMatrices(holsterBone.matrixWorld, holsterOffset);
+      _tmpLocalMat.multiplyMatrices(_tmpParentInvMat, _tmpTargetMat);
+      _tmpLocalMat.decompose(_tmpHolsterPos, _tmpHolsterQuat, _tmpHolsterScale);
+
+      const gripBone = handBone ?? hipsBone!;
+      const gripOffset = handBone ? HAND_OFFSET_MAT : HOLSTER_OFFSET_MAT;
+      gripBone.updateWorldMatrix(true, false);
+      _tmpTargetMat.multiplyMatrices(gripBone.matrixWorld, gripOffset);
+      _tmpLocalMat.multiplyMatrices(_tmpParentInvMat, _tmpTargetMat);
+      _tmpLocalMat.decompose(_tmpHandPos, _tmpHandQuat, _tmpHandScale);
+
+      gunGroup.position.lerpVectors(_tmpHolsterPos, _tmpHandPos, blend);
+      gunGroup.quaternion.slerpQuaternions(_tmpHolsterQuat, _tmpHandQuat, blend);
+      gunGroup.scale.lerpVectors(_tmpHolsterScale, _tmpHandScale, blend);
       gunGroup.updateMatrixWorld(true);
     }
 

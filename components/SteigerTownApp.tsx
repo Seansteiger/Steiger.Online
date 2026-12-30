@@ -8,6 +8,7 @@ import {
   TOWN_OVERVIEW_CAMERA,
   type TownBuilding,
 } from '@/lib/townData';
+import { prewarmPBRTextures } from '@/lib/pbrTextures';
 import {
   SteigerWorldCanvas,
   type CameraGoal,
@@ -20,6 +21,7 @@ import { ProjectComputerModal } from '@/components/ui/ProjectComputerModal';
 
 export function SteigerTownApp() {
   const [modelReady, setModelReady] = useState(false);
+  const [texturesWarm, setTexturesWarm] = useState(false);
   const [introPhase, setIntroPhase] = useState<IntroPhase>('greeting');
   const [introRunId, setIntroRunId] = useState(0);
 
@@ -65,6 +67,21 @@ export function SteigerTownApp() {
 
   const handleModelReady = useCallback(() => {
     setModelReady(true);
+  }, []);
+
+  // Pre-warm all 16 town PBR textures asynchronously across idle frames on mount
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve(prewarmPBRTextures())
+      .catch((err) => {
+        console.warn('PBR texture prewarm warning:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setTexturesWarm(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ~6.25-second Intro Choreography (starts cleanly AFTER neo.glb has loaded)
@@ -220,9 +237,10 @@ export function SteigerTownApp() {
         !inTown ? 'bg-[#090d14]' : isNight ? 'bg-[#0b1220]' : 'bg-[#f3f2ee]'
       }`}
     >
-      {/* Single continuous WebGL canvas spanning intro studio & 3D town */}
+      {/* Single continuous WebGL canvas spanning intro studio & pre-warmed 3D town */}
       <SteigerWorldCanvas
         introPhase={introPhase}
+        texturesWarm={texturesWarm}
         isNight={isNight}
         buildings={TOWN_BUILDINGS}
         selectedBuildingId={selectedBuildingId}

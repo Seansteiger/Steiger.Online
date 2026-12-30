@@ -123,6 +123,7 @@ export interface DimensionalPortalProps {
   rotation?: [number, number, number];
   radius?: number;
   openProgress?: number;
+  openProgressRef?: React.MutableRefObject<number>;
   active?: boolean;
 }
 
@@ -131,6 +132,7 @@ export function DimensionalPortal({
   rotation = [0, 0, 0],
   radius = 1.65,
   openProgress = 1,
+  openProgressRef,
   active = true,
 }: DimensionalPortalProps) {
   const groupRef = useRef<THREE.Group>(null);
@@ -158,36 +160,41 @@ export function DimensionalPortal({
   );
 
   useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.05);
+    const dt = Math.min(delta, 0.033);
     const t = state.clock.elapsedTime;
-    const targetOpen = active ? THREE.MathUtils.clamp(openProgress, 0, 1) : 0;
+    const rawOpen = openProgressRef ? openProgressRef.current : openProgress;
+    const targetOpen = active ? THREE.MathUtils.clamp(rawOpen, 0, 1) : 0;
 
     scaleRef.current = THREE.MathUtils.damp(scaleRef.current, targetOpen, 7.5, dt);
-    const s = scaleRef.current;
+    const currentOpen = scaleRef.current;
 
     if (groupRef.current) {
       // Subtle organic liquid wobble on X/Y axes as it breathes
-      const wobbleX = 1 + Math.sin(t * 3.1) * 0.025 * s;
-      const wobbleY = 1 + Math.cos(t * 2.7) * 0.03 * s;
-      groupRef.current.scale.set(s * wobbleX, s * 1.12 * wobbleY, Math.max(s, 0.001));
-      groupRef.current.visible = s > 0.008;
+      const wobbleX = 1 + Math.sin(t * 3.1) * 0.025 * currentOpen;
+      const wobbleY = 1 + Math.cos(t * 2.7) * 0.03 * currentOpen;
+      groupRef.current.scale.set(
+        currentOpen * wobbleX,
+        currentOpen * 1.12 * wobbleY,
+        Math.max(currentOpen, 0.001),
+      );
+      groupRef.current.visible = currentOpen > 0.005;
     }
 
     if (frontMatRef.current) {
       frontMatRef.current.uniforms.uTime.value = t;
-      frontMatRef.current.uniforms.uOpen.value = s;
+      frontMatRef.current.uniforms.uOpen.value = currentOpen;
     }
 
     if (backMatRef.current) {
       backMatRef.current.uniforms.uTime.value = t * 0.8 + 2.3;
-      backMatRef.current.uniforms.uOpen.value = s;
+      backMatRef.current.uniforms.uOpen.value = currentOpen;
     }
 
     if (lightRef.current) {
       const pulse = 1 + Math.sin(t * 4.5) * 0.12;
       lightRef.current.intensity = THREE.MathUtils.damp(
         lightRef.current.intensity,
-        s * 3.2 * pulse,
+        currentOpen * 3.2 * pulse,
         8,
         dt,
       );
@@ -242,7 +249,9 @@ export interface PortalBeamProps {
   originRef?: React.MutableRefObject<THREE.Vector3>;
   target?: [number, number, number];
   visible?: boolean;
+  visibleRef?: React.MutableRefObject<boolean>;
   progress?: number;
+  progressRef?: React.MutableRefObject<number>;
 }
 
 const _beamStart = new THREE.Vector3();
@@ -258,7 +267,9 @@ export function PortalBeam({
   originRef,
   target = [0, 1.55, -1.8],
   visible = false,
+  visibleRef,
   progress = 0,
+  progressRef,
 }: PortalBeamProps) {
   const beamGroupRef = useRef<THREE.Group>(null);
   const coreMatRef = useRef<THREE.MeshBasicMaterial>(null);
@@ -267,10 +278,12 @@ export function PortalBeam({
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;
-    const p = THREE.MathUtils.clamp(progress, 0, 1);
+    const isVis = visibleRef ? visibleRef.current : visible;
+    const prog = progressRef ? progressRef.current : progress;
+    const p = THREE.MathUtils.clamp(prog, 0, 1);
 
     if (!beamGroupRef.current) return;
-    if (!visible || p <= 0.01) {
+    if (!isVis || p <= 0.01) {
       beamGroupRef.current.visible = false;
       return;
     }

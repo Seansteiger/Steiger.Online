@@ -182,23 +182,27 @@ function createFloorTextures(): {
   roughnessMap: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
 } {
+  const canvasSize = 512;
   const size = 1024;
   const rng = mulberry32(4201);
 
   const colorCanvas = document.createElement('canvas');
-  colorCanvas.width = size;
-  colorCanvas.height = size;
+  colorCanvas.width = canvasSize;
+  colorCanvas.height = canvasSize;
   const cCtx = colorCanvas.getContext('2d')!;
+  cCtx.scale(0.5, 0.5);
 
   const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = size;
-  roughCanvas.height = size;
+  roughCanvas.width = canvasSize;
+  roughCanvas.height = canvasSize;
   const rCtx = roughCanvas.getContext('2d')!;
+  rCtx.scale(0.5, 0.5);
 
   const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
+  bumpCanvas.width = canvasSize;
+  bumpCanvas.height = canvasSize;
   const bCtx = bumpCanvas.getContext('2d')!;
+  bCtx.scale(0.5, 0.5);
 
   // Base slate metal fill
   cCtx.fillStyle = '#111722';
@@ -512,8 +516,8 @@ interface MatrixRainController {
 }
 
 function createMatrixRainController(): MatrixRainController {
-  const width = 1024;
-  const height = 512;
+  const width = 512;
+  const height = 256;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -523,20 +527,21 @@ function createMatrixRainController(): MatrixRainController {
   ctx.fillStyle = COLORS.voidBg;
   ctx.fillRect(0, 0, width, height);
 
-  const colW = 11.5;
+  const colW = 8;
+  const rowH = 9;
   const cols = Math.floor(width / colW);
   const drops = new Float32Array(cols);
   const speeds = new Float32Array(cols);
   const brightFlags = new Uint8Array(cols);
 
   for (let i = 0; i < cols; i++) {
-    drops[i] = rng() * 44;
+    drops[i] = rng() * 34;
     speeds[i] = 0.38 + rng() * 0.92;
     brightFlags[i] = rng() > 0.72 ? 1 : 0;
   }
 
   // Pre-seed columns so frame 0 already looks lush and cinematic
-  const fontSpec = 'bold 11px "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace';
+  const fontSpec = 'bold 9px "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, monospace';
   ctx.font = fontSpec;
   ctx.textBaseline = 'top';
 
@@ -549,9 +554,9 @@ function createMatrixRainController(): MatrixRainController {
     for (let i = 0; i < cols; i++) {
       const x = i * colW + 1;
       const yRow = Math.floor(drops[i]);
-      const y = yRow * 12;
+      const y = yRow * rowH;
 
-      if (y >= 0 && y < height + 12) {
+      if (y >= 0 && y < height + rowH) {
         const chHead = MATRIX_GLYPHS[Math.floor(rng() * MATRIX_GLYPHS.length)];
         // Lead character: crisp mint-white highlight
         ctx.fillStyle = brightFlags[i] ? '#e6fff5' : COLORS.emeraldMint;
@@ -560,28 +565,28 @@ function createMatrixRainController(): MatrixRainController {
         // Immediate trailing glyphs: vivid emerald fading smoothly into deep forest teal
         const trail1 = MATRIX_GLYPHS[Math.floor(rng() * MATRIX_GLYPHS.length)];
         ctx.fillStyle = COLORS.emeraldBright;
-        ctx.fillText(trail1, x, y - 12);
+        ctx.fillText(trail1, x, y - rowH);
 
         const trail2 = MATRIX_GLYPHS[Math.floor(rng() * MATRIX_GLYPHS.length)];
         ctx.fillStyle = COLORS.emerald;
-        ctx.fillText(trail2, x, y - 24);
+        ctx.fillText(trail2, x, y - rowH * 2);
 
         if (rng() > 0.45) {
           const trail3 = MATRIX_GLYPHS[Math.floor(rng() * MATRIX_GLYPHS.length)];
           ctx.fillStyle = COLORS.tealDeep;
-          ctx.fillText(trail3, x, y - 36);
+          ctx.fillText(trail3, x, y - rowH * 3);
         }
 
         if (rng() > 0.55) {
           const trail4 = MATRIX_GLYPHS[Math.floor(rng() * MATRIX_GLYPHS.length)];
           ctx.fillStyle = COLORS.emeraldDark;
-          ctx.fillText(trail4, x, y - 60);
+          ctx.fillText(trail4, x, y - rowH * 5);
         }
       }
 
       drops[i] += speeds[i];
-      if (drops[i] * 12 > height + 36 && rng() > 0.945) {
-        drops[i] = -rng() * 14;
+      if (drops[i] * rowH > height + rowH * 3 && rng() > 0.945) {
+        drops[i] = -rng() * 11;
         speeds[i] = 0.36 + rng() * 0.96;
         brightFlags[i] = rng() > 0.72 ? 1 : 0;
       }
@@ -615,8 +620,8 @@ function createMatrixRainController(): MatrixRainController {
   return {
     texture,
     step: (elapsed: number) => {
-      // Throttled cleanly to ~20fps
-      if (lastUpdate >= 0 && elapsed - lastUpdate < 0.05) return;
+      // Throttled cleanly to ~14fps
+      if (lastUpdate >= 0 && elapsed - lastUpdate < 0.072) return;
       lastUpdate = elapsed;
       drawPass();
       texture.needsUpdate = true;
@@ -636,23 +641,26 @@ interface ScreenController {
 }
 
 function createWorkstationScreenController(): ScreenController {
-  // 1) Center Curved Ultrawide (512×256): IDE split pane + live build terminal
+  // 1) Center Curved Ultrawide (256×128): IDE split pane + live build terminal
   const uwCanvas = document.createElement('canvas');
-  uwCanvas.width = 512;
-  uwCanvas.height = 256;
+  uwCanvas.width = 256;
+  uwCanvas.height = 128;
   const uwCtx = uwCanvas.getContext('2d')!;
+  uwCtx.scale(0.5, 0.5);
 
-  // 2) Portrait Vertical Monitor (256×512): Smooth scrolling TypeScript/GLSL
+  // 2) Portrait Vertical Monitor (128×256): Smooth scrolling TypeScript/GLSL
   const vtCanvas = document.createElement('canvas');
-  vtCanvas.width = 256;
-  vtCanvas.height = 512;
+  vtCanvas.width = 128;
+  vtCanvas.height = 256;
   const vtCtx = vtCanvas.getContext('2d')!;
+  vtCtx.scale(0.5, 0.5);
 
-  // 3) Telemetry / Waveform Monitor (512×256): Oscilloscope + network metrics
+  // 3) Telemetry / Waveform Monitor (256×128): Oscilloscope + network metrics
   const tmCanvas = document.createElement('canvas');
-  tmCanvas.width = 512;
-  tmCanvas.height = 256;
+  tmCanvas.width = 256;
+  tmCanvas.height = 128;
   const tmCtx = tmCanvas.getContext('2d')!;
+  tmCtx.scale(0.5, 0.5);
 
   const drawUltrawide = (t: number) => {
     uwCtx.fillStyle = '#080e16';
@@ -874,25 +882,25 @@ function createWorkstationScreenController(): ScreenController {
   const verticalTex = makeTex(vtCanvas);
   const telemetryTex = makeTex(tmCanvas);
 
-  let lastUw = -1;
-  let lastVt = -1;
-  let lastTm = -1;
+  let lastUw = 0;
+  let lastVt = -0.05;
+  let lastTm = -0.10;
 
   return {
     ultrawideTex,
     verticalTex,
     telemetryTex,
     step: (elapsed: number) => {
-      // Staggered updates (~11–12fps each) so at most 1 texture uploads per frame
-      if (lastUw < 0 || elapsed - lastUw >= 0.085) {
+      // Staggered updates (~6fps each, dt >= 0.16s), max 1 canvas upload per frame
+      if (elapsed - lastUw >= 0.16) {
         lastUw = elapsed;
         drawUltrawide(elapsed);
         ultrawideTex.needsUpdate = true;
-      } else if (lastVt < 0 || elapsed - lastVt >= 0.09) {
+      } else if (elapsed - lastVt >= 0.16) {
         lastVt = elapsed;
         drawVertical(elapsed);
         verticalTex.needsUpdate = true;
-      } else if (lastTm < 0 || elapsed - lastTm >= 0.08) {
+      } else if (elapsed - lastTm >= 0.16) {
         lastTm = elapsed;
         drawTelemetry(elapsed);
         telemetryTex.needsUpdate = true;
@@ -928,9 +936,16 @@ interface LedMeta {
   mode: number; // 0 = steady emerald, 1 = pulse teal, 2 = burst blink, 3 = warm amber
 }
 
-function ServerRackCluster({ bladeTex }: { bladeTex: THREE.CanvasTexture }) {
+function ServerRackCluster({
+  bladeTex,
+  active,
+}: {
+  bladeTex: THREE.CanvasTexture;
+  active: boolean;
+}) {
   const ledMeshRef = useRef<THREE.InstancedMesh>(null);
   const topBarRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([]);
+  const timeRef = useRef(0);
 
   const { ledMatrices, ledMetas } = useMemo(() => {
     const matrices: THREE.Matrix4[] = [];
@@ -994,8 +1009,10 @@ function ServerRackCluster({ bladeTex }: { bladeTex: THREE.CanvasTexture }) {
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
   }, [ledMatrices, ledMetas, scratchColor]);
 
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
+  useFrame((_, delta) => {
+    if (!active) return;
+    timeRef.current += Math.min(delta, 0.033);
+    const t = timeRef.current;
     const inst = ledMeshRef.current;
     if (inst) {
       for (let i = 0; i < ledMetas.length; i++) {
@@ -1245,6 +1262,7 @@ interface WorkstationProps {
   curvedScreenGeo: THREE.BufferGeometry;
   curvedBackGeo: THREE.BufferGeometry;
   screens: ScreenController;
+  active: boolean;
   name: string;
 }
 
@@ -1256,14 +1274,18 @@ function DeveloperWorkstation({
   curvedScreenGeo,
   curvedBackGeo,
   screens,
+  active,
   name,
 }: WorkstationProps) {
   const fanRing1Ref = useRef<THREE.Mesh>(null);
   const fanRing2Ref = useRef<THREE.Mesh>(null);
+  const timeRef = useRef(0);
   const sign = mirrorSide ? -1 : 1;
 
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
+  useFrame((_, delta) => {
+    if (!active) return;
+    timeRef.current += Math.min(delta, 0.033);
+    const t = timeRef.current;
     const speed = mirrorSide ? -2.2 : 2.5;
     if (fanRing1Ref.current) fanRing1Ref.current.rotation.z = t * speed;
     if (fanRing2Ref.current) fanRing2Ref.current.rotation.z = -t * speed * 0.85;
@@ -1467,7 +1489,8 @@ function DeveloperWorkstation({
 // ---------------------------------------------------------------------------
 // Main Component: IntroTechLab
 // ---------------------------------------------------------------------------
-export function IntroTechLab(): React.JSX.Element {
+export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX.Element {
+  const timeRef = useRef(0);
   // Build procedural textures & controllers once
   const resources = useMemo(() => {
     const floor = createFloorTextures();
@@ -1536,8 +1559,11 @@ export function IntroTechLab(): React.JSX.Element {
   }, [resources]);
 
   // Smoothly animate Matrix rain, workstation screens, and floor guide light pulses
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
+  useFrame((_, delta) => {
+    if (!active) return;
+    const dt = Math.min(delta, 0.033);
+    timeRef.current += dt;
+    const t = timeRef.current;
     resources.matrixRain.step(t);
     resources.screens.step(t);
     resources.guideMatCenter.uniforms.uTime.value = t;
@@ -1705,7 +1731,7 @@ export function IntroTechLab(): React.JSX.Element {
           2. Matrix Digital Code Rain Architectural Glass Wall (z = -5.8)
       ------------------------------------------------------------------- */}
       <group name="matrix-glass-wall">
-        {/* Live-animated 1024×512 code rain display plane */}
+        {/* Live-animated 512×256 code rain display plane */}
         <mesh position={[0, 3.35, -5.8]}>
           <planeGeometry args={[14, 7.5]} />
           <meshBasicMaterial map={resources.matrixRain.texture} color="#eafaf3" toneMapped={false} />
@@ -1750,7 +1776,7 @@ export function IntroTechLab(): React.JSX.Element {
       {/* -------------------------------------------------------------------
           3. Four Detailed 3D Server Racks + Overhead Cable Trays
       ------------------------------------------------------------------- */}
-      <ServerRackCluster bladeTex={resources.bladeTex} />
+      <ServerRackCluster bladeTex={resources.bladeTex} active={active} />
 
       {/* -------------------------------------------------------------------
           4. Two Curved Multi-Monitor Developer Workstations
@@ -1763,6 +1789,7 @@ export function IntroTechLab(): React.JSX.Element {
         curvedScreenGeo={resources.curvedScreenGeo}
         curvedBackGeo={resources.curvedBackGeo}
         screens={resources.screens}
+        active={active}
         name="workstation-left"
       />
       <DeveloperWorkstation
@@ -1773,6 +1800,7 @@ export function IntroTechLab(): React.JSX.Element {
         curvedScreenGeo={resources.curvedScreenGeo}
         curvedBackGeo={resources.curvedBackGeo}
         screens={resources.screens}
+        active={active}
         name="workstation-right"
       />
 

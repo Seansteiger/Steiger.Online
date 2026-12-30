@@ -30,7 +30,9 @@ interface BaseCanvasSet {
   roughnessCanvas: HTMLCanvasElement;
 }
 
-const TEX_SIZE = 512;
+const TEX_SIZE = 256;
+const TEX_SCALE = TEX_SIZE / 512;
+const TEX_SQRT_SCALE = Math.sqrt(TEX_SCALE);
 
 const baseCanvasCache = new Map<PBRMaterialKey, BaseCanvasSet>();
 const textureSetCache = new Map<string, PBRTextureSet>();
@@ -458,10 +460,10 @@ function buildStucco(
   for (let i = 0; i < swirlCount; i++) {
     const cx = rng() * TEX_SIZE;
     const cy = rng() * TEX_SIZE;
-    const radius = 28 + rng() * 68;
+    const radius = (28 + rng() * 68) * TEX_SCALE;
     const startA = rng() * Math.PI * 2;
     const sweep = 0.8 + rng() * 1.4;
-    const lw = 3 + rng() * 8;
+    const lw = Math.max(1.2, (3 + rng() * 8) * TEX_SCALE);
     const light = rng() > 0.45;
 
     const cCol = light ? 'rgba(255,250,242,0.055)' : 'rgba(92,76,58,0.045)';
@@ -948,15 +950,15 @@ function buildRoofThatch(seed: number): BaseCanvasSet {
   const layers = 6;
   for (let layer = 0; layer < layers; layer++) {
     const bandY = (layer / layers) * TEX_SIZE;
-    const strandCount = 620;
+    const strandCount = Math.round(620 * TEX_SCALE);
 
     for (let i = 0; i < strandCount; i++) {
       const sx = rng() * TEX_SIZE;
       const sy = modFloat(bandY + (rng() - 0.35) * (TEX_SIZE / layers) * 1.15, TEX_SIZE);
-      const len = 54 + rng() * 68;
-      const sway = (rng() - 0.5) * 16;
-      const curve = (rng() - 0.5) * 9;
-      const width = 1.0 + rng() * 1.9;
+      const len = (54 + rng() * 68) * TEX_SCALE;
+      const sway = (rng() - 0.5) * 16 * TEX_SCALE;
+      const curve = (rng() - 0.5) * 9 * TEX_SCALE;
+      const width = Math.max(0.85, (1.0 + rng() * 1.9) * TEX_SQRT_SCALE);
 
       const col = strandPalette[Math.floor(rng() * strandPalette.length)];
       const bright = 0.8 + rng() * 0.42;
@@ -971,7 +973,7 @@ function buildRoofThatch(seed: number): BaseCanvasSet {
       const cxp = sx + sway * 0.5 + curve;
       const cyp = sy + len * 0.52;
 
-      const margin = Math.max(len, 40);
+      const margin = Math.max(len, 40 * TEX_SCALE);
       drawWrapped(
         cCtx,
         (ox, oy) => {
@@ -1240,12 +1242,12 @@ function buildAsphaltRoad(seed: number): BaseCanvasSet {
     const steps = 22 + Math.floor(rng() * 18);
 
     cCtx.strokeStyle = 'rgba(22,24,27,0.45)';
-    cCtx.lineWidth = 1.0 + rng() * 0.7;
+    cCtx.lineWidth = Math.max(0.7, (1.0 + rng() * 0.7) * TEX_SCALE);
     hCtx.strokeStyle = 'rgba(28,28,28,0.65)';
-    hCtx.lineWidth = 1.3;
+    hCtx.lineWidth = Math.max(0.85, 1.3 * TEX_SCALE);
 
     for (let s = 0; s < steps; s++) {
-      const len = 8 + rng() * 12;
+      const len = (8 + rng() * 12) * TEX_SCALE;
       angle += (rng() - 0.5) * 0.65;
       const nx = px + Math.cos(angle) * len;
       const ny = py + Math.sin(angle) * len;
@@ -1258,7 +1260,7 @@ function buildAsphaltRoad(seed: number): BaseCanvasSet {
           cCtx.lineTo(nx + ox, ny + oy);
           cCtx.stroke();
         },
-        24,
+        Math.ceil(24 * TEX_SCALE),
         modFloat(px, TEX_SIZE),
         modFloat(py, TEX_SIZE)
       );
@@ -1270,7 +1272,7 @@ function buildAsphaltRoad(seed: number): BaseCanvasSet {
           hCtx.lineTo(nx + ox, ny + oy);
           hCtx.stroke();
         },
-        24,
+        Math.ceil(24 * TEX_SCALE),
         modFloat(px, TEX_SIZE),
         modFloat(py, TEX_SIZE)
       );
@@ -1429,13 +1431,13 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
   ];
 
   // Thousands of fine seamless grass-blade strokes for genuine tactile turf
-  const bladeCount = 5200;
+  const bladeCount = Math.round(5200 * TEX_SCALE);
   for (let i = 0; i < bladeCount; i++) {
     const bx = rng() * TEX_SIZE;
     const by = rng() * TEX_SIZE;
-    const len = 7 + rng() * 14;
+    const len = (7 + rng() * 14) * TEX_SCALE;
     const angle = -Math.PI / 2 + (rng() - 0.5) * 1.9;
-    const bend = (rng() - 0.5) * 7;
+    const bend = (rng() - 0.5) * 7 * TEX_SCALE;
 
     const ex = bx + Math.cos(angle) * len;
     const ey = by + Math.sin(angle) * len;
@@ -1448,10 +1450,10 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
     const cr = clampByte(col[0] * lift);
     const cg = clampByte(col[1] * lift);
     const cb = clampByte(col[2] * lift);
-    const width = 0.9 + rng() * 1.35;
+    const width = Math.max(0.85, (0.9 + rng() * 1.35) * TEX_SQRT_SCALE);
     const hVal = clampByte(120 + rng() * 115);
 
-    const margin = 24;
+    const margin = Math.ceil(24 * TEX_SCALE);
     drawWrapped(
       cCtx,
       (ox, oy) => {
@@ -1506,10 +1508,11 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
   }
 
   // Delicate tiny clover specks
-  for (let i = 0; i < 65; i++) {
+  const cloverCount = Math.round(65 * TEX_SCALE);
+  for (let i = 0; i < cloverCount; i++) {
     const cx = rng() * TEX_SIZE;
     const cy = rng() * TEX_SIZE;
-    const r = 1.1 + rng() * 1.6;
+    const r = (1.1 + rng() * 1.6) * TEX_SQRT_SCALE;
     const tint = rng() > 0.3 ? 'rgba(136,168,78,0.55)' : 'rgba(228,228,210,0.45)';
     drawWrapped(
       cCtx,
@@ -1519,7 +1522,7 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
         cCtx.fillStyle = tint;
         cCtx.fill();
       },
-      4,
+      Math.ceil(4 * TEX_SQRT_SCALE),
       cx,
       cy
     );
@@ -1631,12 +1634,12 @@ function buildLeafFoliage(seed: number): BaseCanvasSet {
   ];
 
   // Draw 4 depth passes of overlapping almond-shaped botanical leaves
-  const totalLeaves = 1450;
+  const totalLeaves = Math.round(1450 * TEX_SCALE);
   for (let i = 0; i < totalLeaves; i++) {
     const t = i / totalLeaves; // 0 (deep interior) -> 1 (sunlit outer tips)
     const lx = rng() * TEX_SIZE;
     const ly = rng() * TEX_SIZE;
-    const len = 13 + rng() * 17;
+    const len = (13 + rng() * 17) * TEX_SQRT_SCALE;
     const wid = len * (0.44 + rng() * 0.22);
     const angle = rng() * Math.PI * 2;
 
@@ -1658,7 +1661,7 @@ function buildLeafFoliage(seed: number): BaseCanvasSet {
     const hBase = clampByte(55 + t * 170 + (rng() - 0.5) * 20);
     const rBase = clampByte(lerp(220, 128, t) + (rng() - 0.5) * 20);
 
-    const margin = len + 8;
+    const margin = len + 8 * TEX_SCALE;
 
     drawWrapped(
       cCtx,
@@ -1685,7 +1688,7 @@ function buildLeafFoliage(seed: number): BaseCanvasSet {
         cCtx.moveTo(-len * 0.4, 0);
         cCtx.lineTo(len * 0.45, 0);
         cCtx.strokeStyle = `rgba(${clampByte(tipR + 24)},${clampByte(tipG + 24)},${clampByte(tipB + 12)},0.45)`;
-        cCtx.lineWidth = 0.85;
+        cCtx.lineWidth = Math.max(0.6, 0.85 * TEX_SQRT_SCALE);
         cCtx.stroke();
 
         cCtx.restore();
@@ -1853,13 +1856,64 @@ function configureTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
+}
+
+const ALL_PBR_KEYS: readonly PBRMaterialKey[] = [
+  'brickRed',
+  'brickDark',
+  'stuccoWarm',
+  'stuccoWhite',
+  'limestoneAshlar',
+  'woodCedar',
+  'roofShingles',
+  'roofTerracotta',
+  'roofThatch',
+  'roofMetal',
+  'concreteSidewalk',
+  'asphaltRoad',
+  'plazaCobble',
+  'grassLawn',
+  'treeBark',
+  'leafFoliage',
+];
+
+let prewarmPromise: Promise<void> | null = null;
+
+function yieldFrame(): Promise<void> {
+  if (typeof requestAnimationFrame === 'function') {
+    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+export function prewarmPBRTextures(): Promise<void> {
+  if (typeof document === 'undefined') {
+    return Promise.resolve();
+  }
+  if (prewarmPromise) {
+    return prewarmPromise;
+  }
+
+  prewarmPromise = (async () => {
+    for (let i = 0; i < ALL_PBR_KEYS.length; i++) {
+      const key = ALL_PBR_KEYS[i];
+      if (!baseCanvasCache.has(key)) {
+        baseCanvasCache.set(key, generateBaseCanvases(key));
+        if (i < ALL_PBR_KEYS.length - 1) {
+          await yieldFrame();
+        }
+      }
+    }
+  })();
+
+  return prewarmPromise;
 }
 
 function getSSRFallbackTextureSet(cacheKey: string, repeatX: number, repeatY: number): PBRTextureSet {
