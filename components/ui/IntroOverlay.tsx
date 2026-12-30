@@ -1,7 +1,6 @@
 'use client';
 
 import { AnimatePresence, motion } from 'motion/react';
-import { playClick } from '@/lib/soundEffects';
 
 export type IntroPhase = 'greeting' | 'portal' | 'warping' | 'town';
 
@@ -20,11 +19,6 @@ export function IntroOverlay({ phase, onSkip }: IntroOverlayProps) {
       : phase === 'portal'
         ? 'Welcome to Steiger.Online.'
         : null;
-
-  const handleSkip = () => {
-    playClick();
-    onSkip();
-  };
 
   return (
     <AnimatePresence>
@@ -47,8 +41,8 @@ export function IntroOverlay({ phase, onSkip }: IntroOverlayProps) {
                 animate={{ opacity: [0, 1, 1, 0] }}
                 exit={{ opacity: 0 }}
                 transition={{
-                  duration: 0.78,
-                  times: [0, 0.2, 0.62, 1],
+                  duration: 1.05,
+                  times: [0, 0.22, 0.68, 1],
                   ease: [0.22, 1, 0.36, 1],
                 }}
                 className="fixed inset-0 flex items-center justify-center"
@@ -58,8 +52,8 @@ export function IntroOverlay({ phase, onSkip }: IntroOverlayProps) {
                   initial={{ scale: 0.12, opacity: 0.4 }}
                   animate={{ scale: 3.4, opacity: [0.4, 1, 0.95, 0] }}
                   transition={{
-                    duration: 0.76,
-                    times: [0, 0.28, 0.65, 1],
+                    duration: 1.02,
+                    times: [0, 0.3, 0.68, 1],
                     ease: [0.16, 1, 0.3, 1],
                   }}
                   className="absolute w-[72vmax] h-[72vmax] rounded-full will-change-transform"
@@ -78,8 +72,8 @@ export function IntroOverlay({ phase, onSkip }: IntroOverlayProps) {
                     opacity: [0, 0.88, 0.65, 0],
                   }}
                   transition={{
-                    duration: 0.74,
-                    times: [0, 0.25, 0.6, 1],
+                    duration: 1.0,
+                    times: [0, 0.26, 0.64, 1],
                     ease: [0.2, 0.9, 0.3, 1],
                   }}
                   className="absolute w-[64vmax] h-[64vmax] rounded-full will-change-transform"
@@ -97,7 +91,7 @@ export function IntroOverlay({ phase, onSkip }: IntroOverlayProps) {
                 <motion.div
                   initial={{ scale: 0.35, opacity: 0.8 }}
                   animate={{ scale: 2.6, opacity: [0.8, 0.9, 0] }}
-                  transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
+                  transition={{ duration: 1.0, ease: [0.16, 1, 0.3, 1] }}
                   className="absolute w-[52vmax] h-[52vmax] rounded-full will-change-transform"
                   style={{
                     boxShadow:
@@ -118,8 +112,8 @@ export function IntroOverlay({ phase, onSkip }: IntroOverlayProps) {
           >
             <button
               type="button"
-              onClick={handleSkip}
-              className="apple-glass-dark tactile-press min-h-[44px] min-w-[44px] px-4 rounded-full text-[14px] font-medium tracking-[-0.01em] text-white/95 hover:bg-white/[0.16] cursor-pointer active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out"
+              onClick={onSkip}
+              className="tactile-press min-h-[44px] min-w-[44px] px-4 rounded-full bg-[#0f172a]/72 backdrop-blur-xl border border-white/15 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.55),inset_0_0.5px_0_rgba(255,255,255,0.18)] text-[14px] font-medium tracking-[-0.01em] text-[#f4f6f9] hover:bg-[#1e293b]/82 hover:border-white/25 cursor-pointer active:scale-[0.97] transition-[transform,background-color,border-color] duration-150 ease-out"
             >
               Skip
             </button>
@@ -135,9 +129,13 @@ export function IntroOverlay({ phase, onSkip }: IntroOverlayProps) {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -8, scale: 0.98 }}
                   transition={SPRING}
-                  className="apple-glass-dark px-5 py-3 rounded-full text-[15px] sm:text-[16px] font-medium tracking-[-0.015em] text-white shadow-xl"
+                  className="flex items-center gap-2.5 bg-[#0f172a]/72 backdrop-blur-xl border border-white/15 px-5 py-3 rounded-full text-[15px] sm:text-[16px] font-medium tracking-[-0.015em] text-[#f4f6f9] shadow-[0_16px_40px_-12px_rgba(0,0,0,0.6),inset_0_0.5px_0_rgba(255,255,255,0.18)]"
                 >
-                  {caption}
+                  <span
+                    className="w-2 h-2 rounded-full bg-[#10b981] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{caption}</span>
                 </motion.div>
               )}
             </AnimatePresence>

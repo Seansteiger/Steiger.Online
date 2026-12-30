@@ -12,6 +12,7 @@ import {
 import type { IntroPhase } from '@/components/ui/IntroOverlay';
 import type { NeoGesture } from '@/components/ui/NeoGestureBar';
 import { NeoCharacter } from '@/components/scene/NeoCharacter';
+import { IntroTechLab } from '@/components/scene/IntroTechLab';
 import { DimensionalPortal, PortalBeam, TownPortalPad } from '@/components/scene/PortalEffect';
 import { TownBuildings } from '@/components/scene/TownBuildings';
 import { TownEnvironment } from '@/components/scene/TownEnvironment';
@@ -165,8 +166,13 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
     const baseX = isMobile ? 0.25 : 0.16;
 
     if (introPhase === 'greeting') {
-      desiredPosRef.current.set(baseX, 1.32, baseZ);
-      desiredLookRef.current.set(isMobile ? 0.1 : -0.1, 1.02, 0);
+      // Gentle slow push-in (baseZ + 0.35 -> baseZ) framing Neo + high-tech lab & Matrix rain
+      const greetProgress = THREE.MathUtils.clamp(elapsed / 2.5, 0, 1);
+      const greetEase = 1 - Math.pow(1 - greetProgress, 2);
+      const greetZ = baseZ + 0.35 * (1 - greetEase);
+
+      desiredPosRef.current.set(baseX, 1.32, greetZ);
+      desiredLookRef.current.set(isMobile ? 0.1 : -0.1, 1.04, 0);
 
       camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredPosRef.current.x, 4.5, dt);
       camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredPosRef.current.y, 4.5, dt);
@@ -189,9 +195,9 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
       lookTargetRef.current.lerp(desiredLookRef.current, Math.min(dt * 4.2, 1));
       camera.lookAt(lookTargetRef.current);
 
-      // At 0.42s into PortalShoot (steady aim beat), fire live PortalBeam from gunTipRef
-      if (elapsed >= 0.42) {
-        const rawBeam = THREE.MathUtils.clamp((elapsed - 0.42) / 0.85, 0, 1);
+      // At 0.55s into PortalShoot (steady aim beat), fire live PortalBeam from gunTipRef (1.05s duration)
+      if (elapsed >= 0.55) {
+        const rawBeam = THREE.MathUtils.clamp((elapsed - 0.55) / 1.05, 0, 1);
         const shouldShow = rawBeam < 1;
         if (shouldShow !== beamVisibleRef.current) {
           beamVisibleRef.current = shouldShow;
@@ -203,9 +209,9 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
         }
       }
 
-      // At 0.52s, tear open DimensionalPortal right where the emerald beam hits
-      if (elapsed >= 0.52) {
-        const rawOpen = THREE.MathUtils.clamp((elapsed - 0.52) / 0.62, 0, 1);
+      // At 0.65s, tear open DimensionalPortal smoothly over 0.75s right where the emerald beam hits
+      if (elapsed >= 0.65) {
+        const rawOpen = THREE.MathUtils.clamp((elapsed - 0.65) / 0.75, 0, 1);
         const easedOpen = 1 - Math.pow(1 - rawOpen, 3);
         if (Math.abs(easedOpen - lastPortalPushRef.current) >= 0.03 || easedOpen === 1) {
           lastPortalPushRef.current = easedOpen;
@@ -213,10 +219,10 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
         }
       }
     } else if (introPhase === 'warping') {
-      // Smoothly swoop & accelerate straight into the swirling emerald portal
-      const progress = THREE.MathUtils.clamp(elapsed / 0.88, 0, 1);
+      // Smoothly swoop & accelerate straight into the swirling emerald portal (1.1s duration)
+      const progress = THREE.MathUtils.clamp(elapsed / 1.02, 0, 1);
       const easeIn = progress * progress;
-      const dampLambda = 4.6 + easeIn * 7.5;
+      const dampLambda = 4.2 + easeIn * 7.2;
 
       desiredPosRef.current.set(INTRO_PORTAL_POS[0], INTRO_PORTAL_POS[1], INTRO_PORTAL_POS[2] + 0.08);
       desiredLookRef.current.set(INTRO_PORTAL_POS[0], INTRO_PORTAL_POS[1], INTRO_PORTAL_POS[2] - 1.2);
@@ -227,7 +233,7 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
       lookTargetRef.current.lerp(desiredLookRef.current, Math.min(dt * dampLambda, 1));
       camera.lookAt(lookTargetRef.current);
 
-      perspCam.fov = THREE.MathUtils.damp(perspCam.fov, WARP_FOV, 4.8 + easeIn * 4.5, dt);
+      perspCam.fov = THREE.MathUtils.damp(perspCam.fov, WARP_FOV, 4.4 + easeIn * 4.2, dt);
       perspCam.updateProjectionMatrix();
     }
   });
@@ -236,30 +242,30 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
 
   return (
     <group name="intro-studio-stage">
-      <color attach="background" args={['#f3f2ee']} />
-      <fog attach="fog" args={['#f3f2ee', 10, 26]} />
+      <color attach="background" args={['#090d14']} />
+      <fog attach="fog" args={['#090d14', 9.5, 22]} />
 
-      {/* Offline alabaster studio Environment */}
-      <Environment resolution={256} frames={1} environmentIntensity={0.68}>
+      {/* Offline dark high-tech studio Environment */}
+      <Environment resolution={256} frames={1} environmentIntensity={0.62}>
         <Lightformer
           form="rect"
-          intensity={2.1}
-          color="#fffbf2"
-          position={[3, 5, 5]}
+          intensity={2.2}
+          color="#fff8ee"
+          position={[3, 5.5, 5]}
           rotation={[0, -0.45, 0]}
-          scale={[8, 8, 1]}
+          scale={[8, 7, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={1.1}
-          color="#e0f2fe"
-          position={[-5, 3, 2]}
-          rotation={[0, Math.PI / 2, 0]}
-          scale={[6, 6, 1]}
+          intensity={1.6}
+          color="#34d399"
+          position={[-5, 3, -1]}
+          rotation={[0, Math.PI / 2.2, 0]}
+          scale={[7, 6, 1]}
         />
         <Lightformer
           form="ring"
-          intensity={0.9}
+          intensity={1.15}
           color="#ffffff"
           position={[0, 7, -3]}
           rotation={[Math.PI / 2, 0, 0]}
@@ -267,12 +273,12 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
         />
       </Environment>
 
-      {/* Soft studio key & warm front fill lighting */}
-      <ambientLight intensity={0.58} color="#fafaf9" />
+      {/* Hero lighting on Neo separating him cleanly from the dark tech lab */}
+      <ambientLight intensity={0.42} color="#cbd5e1" />
       <directionalLight
-        position={[4.5, 7.5, 5.5]}
-        intensity={1.95}
-        color="#fff8ee"
+        position={[3.5, 6.2, 5.8]}
+        intensity={2.2}
+        color="#fff7eb"
         castShadow
         shadow-mapSize={[1024, 1024]}
         shadow-camera-left={-4}
@@ -281,21 +287,18 @@ function IntroStage({ introPhase, onModelReady }: IntroStageProps) {
         shadow-camera-bottom={-4}
         shadow-bias={-0.0004}
       />
-      <directionalLight position={[-1.5, 2.4, 4.8]} intensity={0.78} color="#fff7ed" />
-      <directionalLight position={[-4, 3.5, -2.5]} intensity={0.55} color="#dbeafe" />
+      <directionalLight position={[-2.2, 2.5, 5.2]} intensity={1.05} color="#fff5e6" />
+      <directionalLight position={[0, 3.2, -3.5]} intensity={1.1} color="#34d399" />
 
-      {/* Ground studio plane & soft contact shadow */}
-      <mesh position={[0, -0.002, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <circleGeometry args={[18, 48]} />
-        <meshStandardMaterial color="#f3f2ee" roughness={0.92} metalness={0} />
-      </mesh>
+      {/* Dark high-tech coding lab with servers, desks & Matrix code rain */}
+      <IntroTechLab />
       <ContactShadows
         position={[0, 0.005, 0]}
-        opacity={0.32}
+        opacity={0.5}
         scale={6}
-        blur={2.4}
+        blur={2.2}
         far={3.5}
-        color="#27272a"
+        color="#000000"
       />
 
       {/* Neo standing on the left of frame */}

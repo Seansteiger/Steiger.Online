@@ -7,21 +7,16 @@ import {
   Moon,
   Sun,
   User,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
-import { playClick } from '@/lib/soundEffects';
 
 interface FloatingDockProps {
   isNight: boolean;
-  soundEnabled: boolean;
   projectsOpen: boolean;
   neoBarOpen: boolean;
   projectCount: number;
   onToggleProjects: () => void;
   onFocusNeo: () => void;
   onToggleNight: () => void;
-  onToggleSound: () => void;
   onResetView: () => void;
   onOpenHQ?: () => void;
 }
@@ -30,30 +25,22 @@ const SPRING = { type: 'spring' as const, bounce: 0, duration: 0.35 };
 
 export function FloatingDock({
   isNight,
-  soundEnabled,
   projectsOpen,
   neoBarOpen,
   projectCount,
   onToggleProjects,
   onFocusNeo,
   onToggleNight,
-  onToggleSound,
   onResetView,
   onOpenHQ,
 }: FloatingDockProps) {
   const glassClass = isNight ? 'apple-glass-dark' : 'apple-glass';
   const textPrimary = isNight ? 'text-[#f4f6f9]' : 'text-[#14171f]';
-  const textMuted = isNight ? 'text-white/70' : 'text-[#525968]';
   const dividerColor = isNight ? 'bg-white/15' : 'bg-[#14171f]/12';
   const idleHover = isNight ? 'hover:bg-white/[0.1]' : 'hover:bg-black/[0.05]';
   const activeSurface = isNight
     ? 'bg-white text-[#14171f]'
     : 'bg-[#14171f] text-white';
-
-  const handleAction = (cb: () => void) => () => {
-    playClick();
-    cb();
-  };
 
   return (
     <>
@@ -66,7 +53,7 @@ export function FloatingDock({
       >
         <button
           type="button"
-          onClick={handleAction(onOpenHQ ?? onResetView)}
+          onClick={onOpenHQ ?? onResetView}
           aria-label="Steiger.Online"
           className={`${glassClass} tactile-press min-h-[44px] px-4 rounded-full flex items-center gap-2 ${textPrimary} ${idleHover} cursor-pointer active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out`}
         >
@@ -94,7 +81,7 @@ export function FloatingDock({
           {/* Projects toggle button with count badge */}
           <button
             type="button"
-            onClick={handleAction(onToggleProjects)}
+            onClick={onToggleProjects}
             aria-expanded={projectsOpen}
             aria-label={`Projects (${projectCount})`}
             className={`min-h-[44px] px-3.5 sm:px-4 rounded-[18px] flex items-center gap-2 text-[14px] font-medium tracking-[-0.01em] whitespace-nowrap cursor-pointer active:scale-[0.97] transition-[transform,background-color,color] duration-150 ease-out ${
@@ -121,7 +108,7 @@ export function FloatingDock({
           {/* Neo character focus & gesture toggle */}
           <button
             type="button"
-            onClick={handleAction(onFocusNeo)}
+            onClick={onFocusNeo}
             aria-expanded={neoBarOpen}
             aria-label="Neo"
             className={`min-h-[44px] px-3.5 rounded-[18px] flex items-center gap-1.5 text-[14px] font-medium tracking-[-0.01em] whitespace-nowrap cursor-pointer active:scale-[0.97] transition-[transform,background-color,color] duration-150 ease-out ${
@@ -141,7 +128,7 @@ export function FloatingDock({
           {/* Day / Night toggle */}
           <button
             type="button"
-            onClick={handleAction(onToggleNight)}
+            onClick={onToggleNight}
             aria-label={isNight ? 'Switch to day' : 'Switch to night'}
             title={isNight ? 'Day' : 'Night'}
             className={`min-h-[44px] min-w-[44px] rounded-[18px] flex items-center justify-center cursor-pointer active:scale-[0.97] transition-[transform,background-color,color] duration-150 ease-out ${
@@ -157,30 +144,10 @@ export function FloatingDock({
             )}
           </button>
 
-          {/* Sound toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              onToggleSound();
-            }}
-            aria-label={soundEnabled ? 'Mute sound' : 'Turn sound on'}
-            aria-pressed={soundEnabled}
-            title="Sound"
-            className={`min-h-[44px] min-w-[44px] rounded-[18px] flex items-center justify-center cursor-pointer active:scale-[0.97] transition-[transform,background-color,color] duration-150 ease-out ${
-              soundEnabled ? textPrimary : textMuted
-            } ${idleHover}`}
-          >
-            {soundEnabled ? (
-              <Volume2 className="w-[18px] h-[18px]" strokeWidth={1.9} />
-            ) : (
-              <VolumeX className="w-[18px] h-[18px]" strokeWidth={1.9} />
-            )}
-          </button>
-
           {/* Town overview reset button */}
           <button
             type="button"
-            onClick={handleAction(onResetView)}
+            onClick={onResetView}
             aria-label="Town overview"
             title="Overview"
             className={`min-h-[44px] min-w-[44px] rounded-[18px] flex items-center justify-center cursor-pointer active:scale-[0.97] transition-[transform,background-color,color] duration-150 ease-out ${textPrimary} ${idleHover}`}

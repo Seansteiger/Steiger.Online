@@ -16,7 +16,6 @@ import {
   ShoppingBag,
 } from 'lucide-react';
 import { STEIGER_HQ_INFO, type TownBuilding } from '@/lib/townData';
-import { playClick, playModalClose, playModalOpen } from '@/lib/soundEffects';
 
 interface ProjectComputerModalProps {
   building: TownBuilding | null;
@@ -57,7 +56,6 @@ export function ProjectComputerModal({
     setActiveTab('live');
     setReloadKey(0);
     setIframeLoaded(false);
-    playModalOpen();
   }, [buildingId]);
 
   useEffect(() => {
@@ -65,7 +63,6 @@ export function ProjectComputerModal({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        playModalClose();
         onClose();
       }
     };
@@ -75,12 +72,10 @@ export function ProjectComputerModal({
   }, [building, onClose]);
 
   const handleClose = () => {
-    playModalClose();
     onClose();
   };
 
   const handleRefresh = () => {
-    playClick();
     setIframeLoaded(false);
     setReloadKey((k) => k + 1);
   };
@@ -167,7 +162,6 @@ export function ProjectComputerModal({
                           role="tab"
                           aria-selected={active}
                           onClick={() => {
-                            playClick();
                             setActiveTab(tab);
                           }}
                           className={`relative px-3.5 min-h-[36px] rounded-[9px] text-[12px] font-medium cursor-pointer active:scale-[0.97] transition-[transform,color] duration-150 ${
@@ -197,7 +191,6 @@ export function ProjectComputerModal({
                     href={building.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => playClick()}
                     className="min-h-[40px] px-3.5 rounded-full bg-[#14171f] hover:bg-[#232836] text-white text-[13px] font-medium flex items-center gap-1 whitespace-nowrap active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out"
                   >
                     <span className="hidden sm:inline">Open Site</span>
@@ -219,7 +212,6 @@ export function ProjectComputerModal({
                         key={tab}
                         type="button"
                         onClick={() => {
-                          playClick();
                           setActiveTab(tab);
                         }}
                         className={`min-h-[40px] rounded-[10px] text-[13px] font-medium active:scale-[0.97] transition-[transform,background-color,color] duration-150 ${
@@ -360,7 +352,6 @@ function ProjectAboutView({ building }: { building: TownBuilding }) {
                 href={building.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={() => playClick()}
                 className="min-h-[46px] px-5 rounded-full bg-[#14171f] hover:bg-[#232836] text-white text-[14px] font-medium inline-flex items-center gap-2 active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out"
               >
                 <span>Open Live Site</span>
@@ -404,7 +395,6 @@ function SteigerHQView() {
               href={STEIGER_HQ_INFO.whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={() => playClick()}
               className="min-h-[44px] px-5 rounded-full bg-[#0f766e] hover:bg-[#0d625b] text-white text-[14px] font-medium inline-flex items-center gap-2 active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out"
             >
               <Phone className="w-4 h-4" strokeWidth={2} />
@@ -412,7 +402,6 @@ function SteigerHQView() {
             </a>
             <a
               href={`mailto:${STEIGER_HQ_INFO.email}`}
-              onClick={() => playClick()}
               className="min-h-[44px] px-5 rounded-full bg-white hover:bg-black/[0.03] border border-black/[0.1] text-[#14171f] text-[14px] font-medium inline-flex items-center gap-2 active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out"
             >
               <Mail className="w-4 h-4" strokeWidth={2} />

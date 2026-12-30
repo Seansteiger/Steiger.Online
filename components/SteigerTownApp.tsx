@@ -9,13 +9,6 @@ import {
   type TownBuilding,
 } from '@/lib/townData';
 import {
-  playClick,
-  playGestureChime,
-  playPortalOpen,
-  playPortalWarp,
-  setSoundEnabled as setGlobalSoundEnabled,
-} from '@/lib/soundEffects';
-import {
   SteigerWorldCanvas,
   type CameraGoal,
 } from '@/components/scene/SteigerWorldCanvas';
@@ -31,7 +24,6 @@ export function SteigerTownApp() {
   const [introRunId, setIntroRunId] = useState(0);
 
   const [isNight, setIsNight] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState(true);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [neoBarOpen, setNeoBarOpen] = useState(false);
   const [neoGesture, setNeoGesture] = useState<NeoGesture>('Idle');
@@ -75,7 +67,7 @@ export function SteigerTownApp() {
     setModelReady(true);
   }, []);
 
-  // Under-5-second Intro Choreography (starts cleanly AFTER neo.glb has loaded)
+  // ~6.25-second Intro Choreography (starts cleanly AFTER neo.glb has loaded)
   useEffect(() => {
     if (!modelReady) return;
     if (introPhase === 'town') return;
@@ -92,7 +84,7 @@ export function SteigerTownApp() {
         window.setTimeout(() => {
           setIntroPhase('town');
           setNeoGesture('Idle');
-        }, 1600),
+        }, 2000),
       );
       return clearIntroTimers;
     }
@@ -102,18 +94,14 @@ export function SteigerTownApp() {
     introTimersRef.current.push(
       window.setTimeout(() => {
         setIntroPhase('portal');
-      }, 1700),
-      window.setTimeout(() => {
-        playPortalOpen();
-      }, 2150),
+      }, 2500),
       window.setTimeout(() => {
         setIntroPhase('warping');
-        playPortalWarp();
-      }, 3500),
+      }, 5150),
       window.setTimeout(() => {
         setIntroPhase('town');
         setNeoGesture('Idle');
-      }, 4450),
+      }, 6250),
     );
 
     return clearIntroTimers;
@@ -156,7 +144,6 @@ export function SteigerTownApp() {
       const building = TOWN_BUILDINGS.find((b) => b.id === buildingId);
       if (!building) return;
 
-      playClick();
       clearModalTimer();
       setProjectsOpen(false);
       setNeoBarOpen(false);
@@ -187,17 +174,10 @@ export function SteigerTownApp() {
     setSelectedBuildingId(null);
     setNeoBarOpen(true);
     pushCameraGoal(NEO_FOCUS_CAMERA.position, NEO_FOCUS_CAMERA.target);
-    setNeoGesture((prev) => {
-      if (prev === 'Idle') {
-        playGestureChime();
-        return 'Wave';
-      }
-      return prev;
-    });
+    setNeoGesture((prev) => (prev === 'Idle' ? 'Wave' : prev));
   }, [pushCameraGoal]);
 
   const handleSelectNeoInScene = useCallback(() => {
-    playClick();
     handleFocusNeo();
   }, [handleFocusNeo]);
 
@@ -209,9 +189,6 @@ export function SteigerTownApp() {
       if (gesture === 'PortalShoot') {
         gestureTimersRef.current.push(
           window.setTimeout(() => {
-            playPortalOpen();
-          }, 420),
-          window.setTimeout(() => {
             setNeoGesture('Idle');
           }, 3200),
         );
@@ -222,17 +199,6 @@ export function SteigerTownApp() {
 
   const handleToggleNight = useCallback(() => {
     setIsNight((prev) => !prev);
-  }, []);
-
-  const handleToggleSound = useCallback(() => {
-    setSoundEnabled((prev) => {
-      const next = !prev;
-      setGlobalSoundEnabled(next);
-      if (next) {
-        playClick();
-      }
-      return next;
-    });
   }, []);
 
   const handleResetView = useCallback(() => {
@@ -251,7 +217,7 @@ export function SteigerTownApp() {
   return (
     <div
       className={`relative w-full h-full overflow-hidden transition-colors duration-500 ${
-        isNight && inTown ? 'bg-[#0b1220]' : 'bg-[#f3f2ee]'
+        !inTown ? 'bg-[#090d14]' : isNight ? 'bg-[#0b1220]' : 'bg-[#f3f2ee]'
       }`}
     >
       {/* Single continuous WebGL canvas spanning intro studio & 3D town */}
@@ -277,14 +243,12 @@ export function SteigerTownApp() {
         <>
           <FloatingDock
             isNight={isNight}
-            soundEnabled={soundEnabled}
             projectsOpen={projectsOpen}
             neoBarOpen={neoBarOpen}
             projectCount={TOWN_BUILDINGS.length}
             onToggleProjects={handleToggleProjects}
             onFocusNeo={handleFocusNeo}
             onToggleNight={handleToggleNight}
-            onToggleSound={handleToggleSound}
             onResetView={handleResetView}
             onOpenHQ={handleOpenHQ}
           />
@@ -315,7 +279,7 @@ export function SteigerTownApp() {
         onClose={handleCloseModal}
       />
 
-      {/* Clean minimal loading veil fading out the instant neo.glb is ready */}
+      {/* Clean minimal dark loading veil fading out the instant neo.glb is ready */}
       <AnimatePresence>
         {!modelReady && (
           <motion.div
@@ -323,12 +287,12 @@ export function SteigerTownApp() {
             initial={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-[60] bg-[#f3f2ee] flex flex-col items-center justify-center gap-4 select-none"
+            className="fixed inset-0 z-[60] bg-[#090d14] flex flex-col items-center justify-center gap-4 select-none"
           >
-            <p className="font-display text-[15px] font-medium tracking-[-0.015em] text-[#14171f]">
+            <p className="font-display text-[15px] font-medium tracking-[-0.015em] text-white">
               Loading Steiger.Online...
             </p>
-            <div className="w-[180px] h-[2.5px] rounded-full bg-[#14171f]/[0.09] overflow-hidden">
+            <div className="w-[180px] h-[2.5px] rounded-full bg-white/[0.12] overflow-hidden">
               <motion.div
                 initial={{ x: '-100%' }}
                 animate={{ x: '200%' }}
@@ -337,7 +301,7 @@ export function SteigerTownApp() {
                   duration: 1.2,
                   ease: 'easeInOut',
                 }}
-                className="h-full w-1/2 rounded-full bg-[#0f766e]"
+                className="h-full w-1/2 rounded-full bg-[#10b981]"
               />
             </div>
           </motion.div>

@@ -3,7 +3,6 @@
 import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Hand, Music, RotateCcw, X, Zap } from 'lucide-react';
-import { playClick, playGestureChime } from '@/lib/soundEffects';
 
 export type NeoGesture = 'Idle' | 'Wave' | 'PortalShoot' | 'Dance';
 
@@ -41,7 +40,6 @@ export function NeoGestureBar({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        playClick();
         onClose();
       }
     };
@@ -82,7 +80,6 @@ export function NeoGestureBar({
                   key={id}
                   type="button"
                   onClick={() => {
-                    playGestureChime();
                     onSelectGesture(id);
                   }}
                   aria-pressed={isActive}
@@ -103,10 +100,7 @@ export function NeoGestureBar({
 
             <button
               type="button"
-              onClick={() => {
-                playClick();
-                onReplayIntro();
-              }}
+              onClick={onReplayIntro}
               className={`min-h-[44px] px-3.5 rounded-[16px] flex items-center gap-1.5 text-[14px] font-medium tracking-[-0.01em] whitespace-nowrap cursor-pointer active:scale-[0.97] transition-[transform,background-color,color] duration-150 ease-out ${textPrimary} ${idleHover}`}
             >
               <RotateCcw className="w-[15px] h-[15px] shrink-0" strokeWidth={1.9} />
@@ -115,10 +109,7 @@ export function NeoGestureBar({
 
             <button
               type="button"
-              onClick={() => {
-                playClick();
-                onClose();
-              }}
+              onClick={onClose}
               aria-label="Close"
               className={`min-h-[44px] min-w-[44px] rounded-[16px] flex items-center justify-center shrink-0 cursor-pointer active:scale-[0.97] transition-[transform,background-color,color] duration-150 ease-out ${textMuted} ${idleHover}`}
             >

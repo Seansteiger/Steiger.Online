@@ -24,7 +24,6 @@ import {
   X,
 } from 'lucide-react';
 import type { BuildingKind, ProjectCategory, TownBuilding } from '@/lib/townData';
-import { playClick } from '@/lib/soundEffects';
 
 interface ProjectsMenuProps {
   open: boolean;
@@ -101,7 +100,6 @@ export function ProjectsMenu({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        playClick();
         onClose();
       }
     };
@@ -197,10 +195,7 @@ export function ProjectsMenu({
 
               <button
                 type="button"
-                onClick={() => {
-                  playClick();
-                  onClose();
-                }}
+                onClick={onClose}
                 aria-label="Close"
                 className={`min-h-[44px] min-w-[44px] rounded-[14px] flex items-center justify-center shrink-0 cursor-pointer active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out ${textMuted} ${rowHover}`}
               >
@@ -223,7 +218,6 @@ export function ProjectsMenu({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => {
-                      playClick();
                       setActiveCategory(category);
                     }}
                     className={`relative min-h-[38px] px-3.5 rounded-full text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap cursor-pointer active:scale-[0.97] transition-[transform,color] duration-150 ease-out ${
