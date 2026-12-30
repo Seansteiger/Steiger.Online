@@ -557,7 +557,7 @@ export const STEIGER_HQ_INFO = {
       id: 'webapp',
       name: 'Custom Web App',
       badge: 'Custom Tools',
-      devPrice: 'From R3,499',
+      devPrice: 'From R2,499',
       hostPrice: 'R249/mo',
       turnaround: '7 to 10 Days',
       features: [

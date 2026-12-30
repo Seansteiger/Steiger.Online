@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useAnimations, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import type { NeoGesture } from '@/components/ui/NeoGestureBar';
+import { mergeStaticHierarchy } from '@/lib/mergeStaticGroup';
 
 const NEO_MODEL_URL = '/models/neo.glb';
 
@@ -72,13 +73,83 @@ interface PortalGunGroupProps {
  * Local frame: +Y = emitter barrel forward, +Z = glowing fluid dome UP, -Z = ergonomic grip.
  */
 function PortalGunGroup({ tipRef, active }: PortalGunGroupProps) {
-  const fluidMatRef = useRef<THREE.MeshStandardMaterial>(null);
-  const lensMatRef = useRef<THREE.MeshStandardMaterial>(null);
-  const prongMatRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([]);
-  const lightRef = useRef<THREE.PointLight>(null);
+  const gunStaticRef = useRef<THREE.Group>(null);
+  const fluidMatRef = useRef<THREE.MeshLambertMaterial>(null);
+  const lensMatRef = useRef<THREE.MeshLambertMaterial>(null);
+  const prongMatRefs = useRef<(THREE.MeshLambertMaterial | null)[]>([]);
 
-  useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.033);
+  // Shared materials so mergeStaticHierarchy collapses 20+ chassis meshes into ~6 draw calls
+  const gunMats = useMemo(
+    () => ({
+      darkGrip: new THREE.MeshLambertMaterial({
+        color: '#1a2333',
+      }),
+      chassis: new THREE.MeshPhongMaterial({
+        color: '#e2e8f0',
+        shininess: 78,
+        specular: '#ffffff',
+      }),
+      metalDark: new THREE.MeshPhongMaterial({
+        color: '#334155',
+        shininess: 85,
+        specular: '#cbd5e1',
+      }),
+      metalMid: new THREE.MeshPhongMaterial({
+        color: '#475569',
+        shininess: 85,
+        specular: '#cbd5e1',
+      }),
+      metalLight: new THREE.MeshPhongMaterial({
+        color: '#94a3b8',
+        shininess: 100,
+        specular: '#e2e8f0',
+      }),
+      sightStrip: new THREE.MeshLambertMaterial({
+        color: '#4ade80',
+        emissive: '#22c55e',
+        emissiveIntensity: 0.7,
+        toneMapped: false,
+      }),
+      readoutGreen: new THREE.MeshLambertMaterial({
+        color: '#86efac',
+        emissive: '#22c55e',
+        emissiveIntensity: 1.9,
+        toneMapped: false,
+      }),
+      readoutLime: new THREE.MeshLambertMaterial({
+        color: '#bef264',
+        emissive: '#84cc16',
+        emissiveIntensity: 1.7,
+        toneMapped: false,
+      }),
+      readoutRed: new THREE.MeshLambertMaterial({
+        color: '#f87171',
+        emissive: '#ef4444',
+        emissiveIntensity: 1.8,
+        toneMapped: false,
+      }),
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    gunMats.sightStrip.emissiveIntensity = active ? 1.8 : 0.7;
+  }, [active, gunMats]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(gunMats).forEach((m) => m.dispose());
+    };
+  }, [gunMats]);
+
+  useLayoutEffect(() => {
+    const root = gunStaticRef.current;
+    if (!root) return;
+    const res = mergeStaticHierarchy(root);
+    return () => res.dispose();
+  }, []);
+
+  useFrame((state) => {
     const t = state.clock.elapsedTime;
     const pulse = 1 + Math.sin(t * (active ? 8.5 : 2.8)) * (active ? 0.18 : 0.08);
 
@@ -92,203 +163,131 @@ function PortalGunGroup({ tipRef, active }: PortalGunGroupProps) {
       const m = prongMatRefs.current[i];
       if (m) m.emissiveIntensity = (active ? 2.2 : 0.45) * pulse;
     }
-    if (lightRef.current) {
-      const targetIntensity = (active ? 1.6 : 0.35) * pulse;
-      lightRef.current.intensity = THREE.MathUtils.damp(
-        lightRef.current.intensity,
-        targetIntensity,
-        10,
-        dt,
-      );
-    }
   });
 
   return (
     <group name="neo-portal-gun">
-      {/* Dark ribbed ergonomic handle + trigger guard gripped right in Neo's palm */}
-      <mesh position={[0, -0.015, -0.028]} rotation={[-0.28, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.042, 0.105, 0.072]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.78} metalness={0.18} />
-      </mesh>
-      {/* Subtle rubberized grip ribs */}
-      {[-0.042, -0.024, -0.006, 0.012].map((ry, i) => (
-        <mesh key={i} position={[0, ry, -0.036]} rotation={[-0.28, 0, 0]}>
-          <boxGeometry args={[0.045, 0.008, 0.056]} />
-          <meshStandardMaterial color="#0f172a" roughness={0.85} metalness={0.12} />
+      <group ref={gunStaticRef} name="neo-portal-gun-static">
+        {/* Dark ribbed ergonomic handle + trigger guard gripped right in Neo's palm */}
+        <mesh position={[0, -0.015, -0.028]} rotation={[-0.28, 0, 0]} receiveShadow material={gunMats.darkGrip}>
+          <boxGeometry args={[0.042, 0.105, 0.072]} />
         </mesh>
-      ))}
-      {/* Trigger guard loop */}
-      <mesh position={[0, 0.038, -0.012]} castShadow>
-        <boxGeometry args={[0.018, 0.038, 0.034]} />
-        <meshStandardMaterial color="#334155" roughness={0.45} metalness={0.62} />
-      </mesh>
-      {/* Pommel base cap */}
-      <mesh position={[0, -0.068, -0.046]} rotation={[-0.28, 0, 0]}>
-        <boxGeometry args={[0.048, 0.014, 0.066]} />
-        <meshStandardMaterial color="#475569" roughness={0.4} metalness={0.65} />
-      </mesh>
+        {/* Subtle rubberized grip ribs */}
+        {[-0.042, -0.024, -0.006, 0.012].map((ry, i) => (
+          <mesh key={i} position={[0, ry, -0.036]} rotation={[-0.28, 0, 0]} receiveShadow material={gunMats.darkGrip}>
+            <boxGeometry args={[0.045, 0.008, 0.056]} />
+          </mesh>
+        ))}
+        {/* Trigger guard loop */}
+        <mesh position={[0, 0.038, -0.012]} material={gunMats.metalDark}>
+          <boxGeometry args={[0.018, 0.038, 0.034]} />
+        </mesh>
+        {/* Pommel base cap */}
+        <mesh position={[0, -0.068, -0.046]} rotation={[-0.28, 0, 0]} material={gunMats.metalMid}>
+          <boxGeometry args={[0.048, 0.014, 0.066]} />
+        </mesh>
 
-      {/* Main sculpted brushed-aluminum / light-grey chassis (0.085 x 0.24 x 0.085) */}
-      <mesh position={[0, 0.088, 0.032]} castShadow receiveShadow>
-        <boxGeometry args={[0.085, 0.24, 0.074]} />
-        <meshPhysicalMaterial
-          color="#e2e8f0"
-          roughness={0.34}
-          metalness={0.28}
-          clearcoat={0.25}
-          clearcoatRoughness={0.3}
-        />
-      </mesh>
+        {/* Main sculpted brushed-aluminum / light-grey chassis (0.085 x 0.24 x 0.085) */}
+        <mesh position={[0, 0.088, 0.032]} receiveShadow material={gunMats.chassis}>
+          <boxGeometry args={[0.085, 0.24, 0.074]} />
+        </mesh>
 
-      {/* Chamfered top spine cap for iconic rounded silhouette */}
-      <mesh position={[0, 0.086, 0.071]} castShadow>
-        <boxGeometry args={[0.068, 0.218, 0.016]} />
-        <meshPhysicalMaterial
-          color="#cbd5e1"
-          roughness={0.32}
-          metalness={0.42}
-          clearcoat={0.3}
-        />
-      </mesh>
+        {/* Chamfered top spine cap for iconic rounded silhouette */}
+        <mesh position={[0, 0.086, 0.071]} receiveShadow material={gunMats.chassis}>
+          <boxGeometry args={[0.068, 0.218, 0.016]} />
+        </mesh>
 
-      {/* Chamfered side trim panels */}
-      <mesh position={[-0.045, 0.095, 0.032]} castShadow>
-        <boxGeometry args={[0.012, 0.195, 0.052]} />
-        <meshStandardMaterial color="#94a3b8" roughness={0.38} metalness={0.55} />
-      </mesh>
-      <mesh position={[0.045, 0.095, 0.032]} castShadow>
-        <boxGeometry args={[0.012, 0.195, 0.052]} />
-        <meshStandardMaterial color="#94a3b8" roughness={0.38} metalness={0.55} />
-      </mesh>
+        {/* Chamfered side trim panels */}
+        <mesh position={[-0.045, 0.095, 0.032]} material={gunMats.metalLight}>
+          <boxGeometry args={[0.012, 0.195, 0.052]} />
+        </mesh>
+        <mesh position={[0.045, 0.095, 0.032]} material={gunMats.metalLight}>
+          <boxGeometry args={[0.012, 0.195, 0.052]} />
+        </mesh>
 
-      {/* Side glowing green energy sight strips */}
-      <mesh position={[-0.0515, 0.105, 0.032]}>
-        <boxGeometry args={[0.004, 0.09, 0.012]} />
-        <meshStandardMaterial
-          color="#4ade80"
-          emissive="#22c55e"
-          emissiveIntensity={active ? 1.8 : 0.7}
-          toneMapped={false}
-        />
-      </mesh>
-      <mesh position={[0.0515, 0.105, 0.032]}>
-        <boxGeometry args={[0.004, 0.09, 0.012]} />
-        <meshStandardMaterial
-          color="#4ade80"
-          emissive="#22c55e"
-          emissiveIntensity={active ? 1.8 : 0.7}
-          toneMapped={false}
-        />
-      </mesh>
+        {/* Side glowing green energy sight strips */}
+        <mesh position={[-0.0515, 0.105, 0.032]} material={gunMats.sightStrip}>
+          <boxGeometry args={[0.004, 0.09, 0.012]} />
+        </mesh>
+        <mesh position={[0.0515, 0.105, 0.032]} material={gunMats.sightStrip}>
+          <boxGeometry args={[0.004, 0.09, 0.012]} />
+        </mesh>
 
-      {/* Brushed chrome collar ring anchoring the large glass fluid dome */}
-      <mesh position={[0, 0.102, 0.078]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-        <cylinderGeometry args={[0.052, 0.057, 0.02, 24]} />
-        <meshStandardMaterial color="#64748b" roughness={0.26} metalness={0.82} />
-      </mesh>
+        {/* Brushed chrome collar ring anchoring the large glass fluid dome */}
+        <mesh position={[0, 0.102, 0.078]} rotation={[Math.PI / 2, 0, 0]} material={gunMats.metalLight}>
+          <cylinderGeometry args={[0.052, 0.057, 0.02, 24]} />
+        </mesh>
 
+        {/* Rear dimensional readout display panel bezel */}
+        <mesh position={[0, 0.008, 0.081]} receiveShadow material={gunMats.darkGrip}>
+          <boxGeometry args={[0.056, 0.032, 0.012]} />
+        </mesh>
+        {/* Dimensional coordinates LED readouts */}
+        <mesh position={[-0.012, 0.012, 0.088]} material={gunMats.readoutGreen}>
+          <boxGeometry args={[0.018, 0.009, 0.004]} />
+        </mesh>
+        <mesh position={[0.014, 0.012, 0.088]} material={gunMats.readoutLime}>
+          <boxGeometry args={[0.016, 0.009, 0.004]} />
+        </mesh>
+        <mesh position={[-0.012, 0.002, 0.088]} material={gunMats.readoutGreen}>
+          <boxGeometry args={[0.012, 0.005, 0.004]} />
+        </mesh>
+        <mesh position={[0.012, 0.002, 0.088]} material={gunMats.readoutRed}>
+          <sphereGeometry args={[0.004, 8, 8]} />
+        </mesh>
+
+        {/* Rear metallic heel cap */}
+        <mesh position={[0, -0.034, 0.032]} material={gunMats.metalMid}>
+          <boxGeometry args={[0.076, 0.018, 0.064]} />
+        </mesh>
+
+        {/* Front metallic emitter barrel ring */}
+        <mesh position={[0, 0.214, 0.032]} material={gunMats.metalDark}>
+          <cylinderGeometry args={[0.038, 0.044, 0.032, 22]} />
+        </mesh>
+        {/* Brushed silver muzzle bevel collar */}
+        <mesh position={[0, 0.232, 0.032]} material={gunMats.metalLight}>
+          <cylinderGeometry args={[0.033, 0.038, 0.014, 22]} />
+        </mesh>
+
+        {/* 3 distinct metallic nozzle prong base mounts */}
+        {PRONG_OFFSETS.map(([px, pz], idx) => (
+          <mesh key={idx} position={[px, 0.246, 0.032 + pz]} material={gunMats.metalMid}>
+            <cylinderGeometry args={[0.008, 0.011, 0.02, 10]} />
+          </mesh>
+        ))}
+      </group>
+
+      {/* Dynamic/animated pulsing core, glass dome, lens, and glowing prong tips */}
       {/* Inner glowing emerald-lime portal fluid sphere (pulsing) */}
-      <mesh position={[0, 0.102, 0.092]}>
+      <mesh position={[0, 0.102, 0.092]} userData={{ noMerge: true }}>
         <sphereGeometry args={[0.042, 20, 18]} />
-        <meshStandardMaterial
+        <meshLambertMaterial
           ref={fluidMatRef}
           color="#22c55e"
           emissive="#4ade80"
           emissiveIntensity={2.5}
-          roughness={0.18}
-          metalness={0.05}
           toneMapped={false}
         />
       </mesh>
 
-      {/* Large translucent glass fluid dome (radius 0.052m, clearcoat sheen) */}
-      <mesh position={[0, 0.102, 0.092]}>
+      {/* Large translucent glass fluid dome (radius 0.052m, specular sheen) */}
+      <mesh position={[0, 0.102, 0.092]} userData={{ noMerge: true }}>
         <sphereGeometry args={[0.052, 24, 20]} />
-        <meshPhysicalMaterial
+        <meshPhongMaterial
           color="#bbf7d0"
-          roughness={0.08}
-          metalness={0.05}
-          clearcoat={1.0}
-          clearcoatRoughness={0.06}
+          shininess={120}
+          specular="#ffffff"
           transparent
           opacity={0.42}
           depthWrite={false}
         />
       </mesh>
 
-      {/* Real emerald pointLight casting glow onto Neo's white lab coat & fingers */}
-      <pointLight
-        ref={lightRef}
-        position={[0, 0.105, 0.125]}
-        color="#4ade80"
-        intensity={active ? 1.6 : 0.35}
-        distance={2.6}
-        decay={2}
-      />
-
-      {/* Rear dimensional readout display panel bezel */}
-      <mesh position={[0, 0.008, 0.081]} castShadow>
-        <boxGeometry args={[0.056, 0.032, 0.012]} />
-        <meshStandardMaterial color="#0f172a" roughness={0.32} metalness={0.45} />
-      </mesh>
-      {/* Dimensional coordinates LED readouts */}
-      <mesh position={[-0.012, 0.012, 0.088]}>
-        <boxGeometry args={[0.018, 0.009, 0.004]} />
-        <meshStandardMaterial
-          color="#86efac"
-          emissive="#22c55e"
-          emissiveIntensity={2.0}
-          toneMapped={false}
-        />
-      </mesh>
-      <mesh position={[0.014, 0.012, 0.088]}>
-        <boxGeometry args={[0.016, 0.009, 0.004]} />
-        <meshStandardMaterial
-          color="#bef264"
-          emissive="#84cc16"
-          emissiveIntensity={1.7}
-          toneMapped={false}
-        />
-      </mesh>
-      <mesh position={[-0.012, 0.002, 0.088]}>
-        <boxGeometry args={[0.012, 0.005, 0.004]} />
-        <meshStandardMaterial
-          color="#4ade80"
-          emissive="#16a34a"
-          emissiveIntensity={1.5}
-          toneMapped={false}
-        />
-      </mesh>
-      <mesh position={[0.012, 0.002, 0.088]}>
-        <sphereGeometry args={[0.004, 8, 8]} />
-        <meshStandardMaterial
-          color="#f87171"
-          emissive="#ef4444"
-          emissiveIntensity={1.8}
-          toneMapped={false}
-        />
-      </mesh>
-
-      {/* Rear metallic heel cap */}
-      <mesh position={[0, -0.034, 0.032]} castShadow>
-        <boxGeometry args={[0.076, 0.018, 0.064]} />
-        <meshStandardMaterial color="#475569" roughness={0.35} metalness={0.72} />
-      </mesh>
-
-      {/* Front metallic emitter barrel ring */}
-      <mesh position={[0, 0.214, 0.032]} castShadow>
-        <cylinderGeometry args={[0.038, 0.044, 0.032, 22]} />
-        <meshStandardMaterial color="#334155" roughness={0.3} metalness={0.78} />
-      </mesh>
-      {/* Brushed silver muzzle bevel collar */}
-      <mesh position={[0, 0.232, 0.032]}>
-        <cylinderGeometry args={[0.033, 0.038, 0.014, 22]} />
-        <meshStandardMaterial color="#94a3b8" roughness={0.25} metalness={0.85} />
-      </mesh>
       {/* Bright glowing inner emitter lens */}
-      <mesh position={[0, 0.24, 0.032]}>
+      <mesh position={[0, 0.24, 0.032]} userData={{ noMerge: true }}>
         <cylinderGeometry args={[0.024, 0.024, 0.008, 18]} />
-        <meshStandardMaterial
+        <meshLambertMaterial
           ref={lensMatRef}
           color="#ecfccb"
           emissive="#4ade80"
@@ -297,33 +296,28 @@ function PortalGunGroup({ tipRef, active }: PortalGunGroupProps) {
         />
       </mesh>
 
-      {/* 3 distinct metallic & glowing emerald nozzle prongs */}
+      {/* 3 glowing emerald emitter prong tips */}
       {PRONG_OFFSETS.map(([px, pz], idx) => (
-        <group key={idx} position={[px, 0.242, 0.032 + pz]}>
-          {/* Metallic base mount */}
-          <mesh position={[0, 0.004, 0]} castShadow>
-            <cylinderGeometry args={[0.008, 0.011, 0.02, 10]} />
-            <meshStandardMaterial color="#475569" roughness={0.3} metalness={0.82} />
-          </mesh>
-          {/* Glowing emerald emitter prong tip */}
-          <mesh position={[0, 0.026, 0]} castShadow>
-            <cylinderGeometry args={[0.0045, 0.0075, 0.032, 10]} />
-            <meshStandardMaterial
-              ref={(el) => {
-                prongMatRefs.current[idx] = el;
-              }}
-              color="#86efac"
-              emissive="#22c55e"
-              emissiveIntensity={2.2}
-              roughness={0.18}
-              toneMapped={false}
-            />
-          </mesh>
-        </group>
+        <mesh
+          key={idx}
+          position={[px, 0.268, 0.032 + pz]}
+          userData={{ noMerge: true }}
+        >
+          <cylinderGeometry args={[0.0045, 0.0075, 0.032, 10]} />
+          <meshLambertMaterial
+            ref={(el) => {
+              prongMatRefs.current[idx] = el;
+            }}
+            color="#86efac"
+            emissive="#22c55e"
+            emissiveIntensity={2.2}
+            toneMapped={false}
+          />
+        </mesh>
       ))}
 
       {/* World-space muzzle tip anchor synced every frame for PortalBeam */}
-      <group ref={tipRef} position={[0, 0.28, 0.015]} />
+      <group ref={tipRef} position={[0, 0.28, 0.015]} userData={{ noMerge: true }} />
     </group>
   );
 }
@@ -367,21 +361,63 @@ export function NeoCharacter({
 
   const { scene, animations } = useGLTF(NEO_MODEL_URL);
 
-  const { clonedScene, handBone, hipsBone, headBone } = useMemo(() => {
+  const { clonedScene, handBone, hipsBone, headBone, createdMaterials } = useMemo(() => {
     const clone = SkeletonUtils.clone(scene);
+    const created: THREE.Material[] = [];
+    const convertedMap = new Map<THREE.Material, THREE.MeshLambertMaterial>();
+
+    const toLambert = (mat: THREE.Material): THREE.Material => {
+      if (!(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+        return mat;
+      }
+      const cached = convertedMap.get(mat);
+      if (cached) return cached;
+      const std = mat as THREE.MeshStandardMaterial;
+      const lambert = new THREE.MeshLambertMaterial({
+        map: std.map,
+        color: std.color,
+        transparent: std.transparent,
+        opacity: std.opacity,
+        side: std.side,
+        alphaTest: std.alphaTest,
+        vertexColors: std.vertexColors,
+        name: std.name,
+      });
+      convertedMap.set(mat, lambert);
+      created.push(lambert);
+      return lambert;
+    };
+
     clone.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        if (Array.isArray(mesh.material)) {
+          mesh.material = mesh.material.map(toLambert);
+        } else if (mesh.material) {
+          mesh.material = toLambert(mesh.material);
+        }
       }
     });
 
     const hand = findBoneRobust(clone, ['Hand.R', 'HandR', 'mixamorigRightHand'], /hand.*r/i);
     const hips = findBoneRobust(clone, ['Hips', 'Pelvis', 'mixamorigHips'], /hips|pelvis/i);
     const head = findBoneRobust(clone, ['Head', 'mixamorigHead'], /^head$/i);
-    return { clonedScene: clone, handBone: hand, hipsBone: hips, headBone: head };
+    return {
+      clonedScene: clone,
+      handBone: hand,
+      hipsBone: hips,
+      headBone: head,
+      createdMaterials: created,
+    };
   }, [scene]);
+
+  useEffect(() => {
+    return () => {
+      createdMaterials.forEach((mat) => mat.dispose());
+    };
+  }, [createdMaterials]);
 
   const { actions } = useAnimations(animations, groupRef);
 

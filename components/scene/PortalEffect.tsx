@@ -379,8 +379,8 @@ export function TownPortalPad({
   active = true,
   isNight = false,
 }: TownPortalPadProps) {
-  const glowRingMatRef = useRef<THREE.MeshStandardMaterial>(null);
-  const innerLineMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const glowRingMatRef = useRef<THREE.MeshLambertMaterial>(null);
+  const innerLineMatRef = useRef<THREE.MeshLambertMaterial>(null);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -415,31 +415,29 @@ export function TownPortalPad({
       {/* Outer brushed-metal collar */}
       <mesh position={[0, 0.03, 0]} receiveShadow castShadow>
         <cylinderGeometry args={[2.08, 2.22, 0.06, 48]} />
-        <meshStandardMaterial color="#64748b" metalness={0.62} roughness={0.38} />
+        <meshPhongMaterial color="#64748b" shininess={72} specular="#cbd5e1" />
       </mesh>
 
       {/* Main matte dark slate stone disc */}
       <mesh position={[0, 0.065, 0]} receiveShadow>
         <cylinderGeometry args={[1.92, 1.96, 0.03, 48]} />
-        <meshStandardMaterial color="#334155" roughness={0.78} metalness={0.12} />
+        <meshLambertMaterial color="#334155" />
       </mesh>
 
       {/* Subtle lighter stone inner inlay */}
       <mesh position={[0, 0.082, 0]} receiveShadow>
         <cylinderGeometry args={[1.38, 1.4, 0.014, 48]} />
-        <meshStandardMaterial color="#475569" roughness={0.72} metalness={0.08} />
+        <meshLambertMaterial color="#475569" />
       </mesh>
 
       {/* Pulsing emerald outer rim ring */}
       <mesh position={[0, 0.086, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[1.76, 1.88, 64]} />
-        <meshStandardMaterial
+        <meshLambertMaterial
           ref={glowRingMatRef}
           color="#22c55e"
           emissive="#4ade80"
           emissiveIntensity={1.2}
-          roughness={0.28}
-          metalness={0.1}
           toneMapped={false}
         />
       </mesh>
@@ -447,12 +445,11 @@ export function TownPortalPad({
       {/* Delicate inner emerald hairline ring */}
       <mesh position={[0, 0.091, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[1.18, 1.23, 64]} />
-        <meshStandardMaterial
+        <meshLambertMaterial
           ref={innerLineMatRef}
           color="#86efac"
           emissive="#22c55e"
           emissiveIntensity={0.6}
-          roughness={0.3}
           toneMapped={false}
         />
       </mesh>
@@ -462,7 +459,7 @@ export function TownPortalPad({
         <group key={idx} rotation={[0, angle, 0]}>
           <mesh position={[0, 0.084, 1.58]} castShadow>
             <boxGeometry args={[0.14, 0.018, 0.26]} />
-            <meshStandardMaterial color="#94a3b8" metalness={0.68} roughness={0.34} />
+            <meshPhongMaterial color="#94a3b8" shininess={82} specular="#e2e8f0" />
           </mesh>
         </group>
       ))}

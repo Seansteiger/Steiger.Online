@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { mergeStaticHierarchy } from '@/lib/mergeStaticGroup';
 
 // ---------------------------------------------------------------------------
 // Palette Constants — Calibrated Deep Slate Obsidian + Emerald/Teal + Amber
@@ -179,10 +180,9 @@ function createCurvedMonitorGeometry(
 // ---------------------------------------------------------------------------
 function createFloorTextures(): {
   map: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
 } {
-  const canvasSize = 512;
+  const canvasSize = 256;
   const size = 1024;
   const rng = mulberry32(4201);
 
@@ -190,25 +190,17 @@ function createFloorTextures(): {
   colorCanvas.width = canvasSize;
   colorCanvas.height = canvasSize;
   const cCtx = colorCanvas.getContext('2d')!;
-  cCtx.scale(0.5, 0.5);
-
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = canvasSize;
-  roughCanvas.height = canvasSize;
-  const rCtx = roughCanvas.getContext('2d')!;
-  rCtx.scale(0.5, 0.5);
+  cCtx.scale(0.25, 0.25);
 
   const bumpCanvas = document.createElement('canvas');
   bumpCanvas.width = canvasSize;
   bumpCanvas.height = canvasSize;
   const bCtx = bumpCanvas.getContext('2d')!;
-  bCtx.scale(0.5, 0.5);
+  bCtx.scale(0.25, 0.25);
 
   // Base slate metal fill
   cCtx.fillStyle = '#111722';
   cCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#a8a8a8';
-  rCtx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#c8c8c8';
   bCtx.fillRect(0, 0, size, size);
 
@@ -229,11 +221,6 @@ function createFloorTextures(): {
       cCtx.fillStyle = grad;
       cCtx.fillRect(ox + 3, oy + 3, step - 6, step - 6);
 
-      // Roughness variation per tile (lower = shinier satin anodized finish)
-      const rVal = toneShift > 0 ? 152 : 172;
-      rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
-      rCtx.fillRect(ox + 4, oy + 4, step - 8, step - 8);
-
       // Fine directional brushed metal micro-grain
       for (let i = 0; i < 240; i++) {
         const y = oy + 6 + rng() * (step - 12);
@@ -242,10 +229,6 @@ function createFloorTextures(): {
         const alpha = 0.015 + rng() * 0.025;
         cCtx.fillStyle = rng() > 0.5 ? `rgba(180,205,225,${alpha})` : `rgba(6,10,16,${alpha * 1.4})`;
         cCtx.fillRect(x, y, w, 1);
-
-        const rv = Math.floor(rVal + (rng() - 0.5) * 34);
-        rCtx.fillStyle = `rgba(${rv},${rv},${rv},0.22)`;
-        rCtx.fillRect(x, y, w, 1);
       }
 
       // Inner crisp chamfer highlight
@@ -281,14 +264,12 @@ function createFloorTextures(): {
   // Deep crisp panel seams
   cCtx.strokeStyle = '#070a0f';
   cCtx.lineWidth = 5;
-  rCtx.strokeStyle = '#ececec';
-  rCtx.lineWidth = 6;
   bCtx.strokeStyle = '#242424';
   bCtx.lineWidth = 7;
 
   for (let i = 0; i <= tiles; i++) {
     const p = i * step;
-    for (const ctx of [cCtx, rCtx, bCtx]) {
+    for (const ctx of [cCtx, bCtx]) {
       ctx.beginPath();
       ctx.moveTo(p, 0);
       ctx.lineTo(p, size);
@@ -333,7 +314,6 @@ function createFloorTextures(): {
 
   return {
     map: configure(colorCanvas, true),
-    roughnessMap: configure(roughCanvas, false),
     bumpMap: configure(bumpCanvas, false),
   };
 }
@@ -519,9 +499,10 @@ function createMatrixRainController(): MatrixRainController {
   const width = 512;
   const height = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = 384;
+  canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(384 / width, 192 / height);
   const rng = mulberry32(1337);
 
   ctx.fillStyle = COLORS.voidBg;
@@ -620,8 +601,8 @@ function createMatrixRainController(): MatrixRainController {
   return {
     texture,
     step: (elapsed: number) => {
-      // Throttled cleanly to ~14fps
-      if (lastUpdate >= 0 && elapsed - lastUpdate < 0.072) return;
+      // Throttled cleanly to ~12fps
+      if (lastUpdate >= 0 && elapsed - lastUpdate < 0.085) return;
       lastUpdate = elapsed;
       drawPass();
       texture.needsUpdate = true;
@@ -641,26 +622,26 @@ interface ScreenController {
 }
 
 function createWorkstationScreenController(): ScreenController {
-  // 1) Center Curved Ultrawide (256×128): IDE split pane + live build terminal
+  // 1) Center Curved Ultrawide (192×96): IDE split pane + live build terminal
   const uwCanvas = document.createElement('canvas');
-  uwCanvas.width = 256;
-  uwCanvas.height = 128;
+  uwCanvas.width = 192;
+  uwCanvas.height = 96;
   const uwCtx = uwCanvas.getContext('2d')!;
-  uwCtx.scale(0.5, 0.5);
+  uwCtx.scale(0.375, 0.375);
 
-  // 2) Portrait Vertical Monitor (128×256): Smooth scrolling TypeScript/GLSL
+  // 2) Portrait Vertical Monitor (96×192): Smooth scrolling TypeScript/GLSL
   const vtCanvas = document.createElement('canvas');
-  vtCanvas.width = 128;
-  vtCanvas.height = 256;
+  vtCanvas.width = 96;
+  vtCanvas.height = 192;
   const vtCtx = vtCanvas.getContext('2d')!;
-  vtCtx.scale(0.5, 0.5);
+  vtCtx.scale(0.375, 0.375);
 
-  // 3) Telemetry / Waveform Monitor (256×128): Oscilloscope + network metrics
+  // 3) Telemetry / Waveform Monitor (192×96): Oscilloscope + network metrics
   const tmCanvas = document.createElement('canvas');
-  tmCanvas.width = 256;
-  tmCanvas.height = 128;
+  tmCanvas.width = 192;
+  tmCanvas.height = 96;
   const tmCtx = tmCanvas.getContext('2d')!;
-  tmCtx.scale(0.5, 0.5);
+  tmCtx.scale(0.375, 0.375);
 
   const drawUltrawide = (t: number) => {
     uwCtx.fillStyle = '#080e16';
@@ -883,24 +864,24 @@ function createWorkstationScreenController(): ScreenController {
   const telemetryTex = makeTex(tmCanvas);
 
   let lastUw = 0;
-  let lastVt = -0.05;
-  let lastTm = -0.10;
+  let lastVt = -0.07;
+  let lastTm = -0.14;
 
   return {
     ultrawideTex,
     verticalTex,
     telemetryTex,
     step: (elapsed: number) => {
-      // Staggered updates (~6fps each, dt >= 0.16s), max 1 canvas upload per frame
-      if (elapsed - lastUw >= 0.16) {
+      // Staggered updates (~4.5fps each, dt >= 0.22s), max 1 canvas upload per frame
+      if (elapsed - lastUw >= 0.22) {
         lastUw = elapsed;
         drawUltrawide(elapsed);
         ultrawideTex.needsUpdate = true;
-      } else if (elapsed - lastVt >= 0.16) {
+      } else if (elapsed - lastVt >= 0.22) {
         lastVt = elapsed;
         drawVertical(elapsed);
         verticalTex.needsUpdate = true;
-      } else if (elapsed - lastTm >= 0.16) {
+      } else if (elapsed - lastTm >= 0.22) {
         lastTm = elapsed;
         drawTelemetry(elapsed);
         telemetryTex.needsUpdate = true;
@@ -936,15 +917,36 @@ interface LedMeta {
   mode: number; // 0 = steady emerald, 1 = pulse teal, 2 = burst blink, 3 = warm amber
 }
 
+interface LabSharedMaterials {
+  floor: THREE.MeshPhongMaterial;
+  bladeFace: THREE.MeshLambertMaterial;
+  walnut: THREE.MeshLambertMaterial;
+  wall: THREE.MeshLambertMaterial;
+  rackSlate: THREE.MeshLambertMaterial;
+  slateMid: THREE.MeshLambertMaterial;
+  matteDark: THREE.MeshLambertMaterial;
+  aluminumDark: THREE.MeshPhongMaterial;
+  aluminumTrim: THREE.MeshPhongMaterial;
+  fiberTracer: THREE.MeshLambertMaterial;
+  keyboardKeys: THREE.MeshLambertMaterial;
+  pcGlass: THREE.MeshPhongMaterial;
+  smokedGlass: THREE.MeshPhongMaterial;
+  monitorBezel: THREE.MeshLambertMaterial;
+  lightStrip: THREE.MeshBasicMaterial;
+  tealAccentBasic: THREE.MeshBasicMaterial;
+  emeraldBrightBasic: THREE.MeshBasicMaterial;
+  emeraldSeam: THREE.MeshBasicMaterial;
+}
+
 function ServerRackCluster({
-  bladeTex,
+  mats,
   active,
 }: {
-  bladeTex: THREE.CanvasTexture;
+  mats: LabSharedMaterials;
   active: boolean;
 }) {
   const ledMeshRef = useRef<THREE.InstancedMesh>(null);
-  const topBarRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([]);
+  const topBarRefs = useRef<(THREE.MeshLambertMaterial | null)[]>([]);
   const timeRef = useRef(0);
 
   const { ledMatrices, ledMetas } = useMemo(() => {
@@ -1063,89 +1065,62 @@ function ServerRackCluster({
             [-0.36, 0.02, 0.38],
             [0.36, 0.02, 0.38],
           ].map((fp, fi) => (
-            <mesh key={fi} position={fp as [number, number, number]}>
+            <mesh key={fi} position={fp as [number, number, number]} receiveShadow material={mats.aluminumTrim}>
               <cylinderGeometry args={[0.04, 0.045, 0.04, 10]} />
-              <meshStandardMaterial color="#1f2937" roughness={0.5} metalness={0.6} />
             </mesh>
           ))}
 
           {/* Solid chassis plinth & crown */}
-          <mesh position={[0, 0.09, 0]} castShadow receiveShadow>
+          <mesh position={[0, 0.09, 0]} receiveShadow material={mats.rackSlate}>
             <boxGeometry args={[0.88, 0.1, 0.92]} />
-            <meshStandardMaterial color={COLORS.slateDark} roughness={0.44} metalness={0.58} />
           </mesh>
-          <mesh position={[0, 2.51, 0]} castShadow receiveShadow>
+          <mesh position={[0, 2.51, 0]} receiveShadow material={mats.rackSlate}>
             <boxGeometry args={[0.9, 0.08, 0.94]} />
-            <meshStandardMaterial color={COLORS.slateDark} roughness={0.42} metalness={0.6} />
           </mesh>
 
           {/* Back & recessed side structural panels */}
-          <mesh position={[0, 1.3, -0.41]}>
+          <mesh position={[0, 1.3, -0.41]} material={mats.matteDark}>
             <boxGeometry args={[0.84, 2.38, 0.08]} />
-            <meshStandardMaterial color={COLORS.voidBg} roughness={0.65} metalness={0.35} />
           </mesh>
-          <mesh position={[-0.415, 1.3, 0]} castShadow receiveShadow>
+          <mesh position={[-0.415, 1.3, 0]} receiveShadow material={mats.slateMid}>
             <boxGeometry args={[0.05, 2.38, 0.88]} />
-            <meshStandardMaterial color={COLORS.slateMid} roughness={0.46} metalness={0.52} />
           </mesh>
-          <mesh position={[0.415, 1.3, 0]} castShadow receiveShadow>
+          <mesh position={[0.415, 1.3, 0]} receiveShadow material={mats.slateMid}>
             <boxGeometry args={[0.05, 2.38, 0.88]} />
-            <meshStandardMaterial color={COLORS.slateMid} roughness={0.46} metalness={0.52} />
           </mesh>
 
           {/* Vertical brushed front frame pillars */}
-          <mesh position={[-0.41, 1.3, 0.435]}>
+          <mesh position={[-0.41, 1.3, 0.435]} material={mats.aluminumDark}>
             <boxGeometry args={[0.06, 2.42, 0.05]} />
-            <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.36} metalness={0.68} />
           </mesh>
-          <mesh position={[0.41, 1.3, 0.435]}>
+          <mesh position={[0.41, 1.3, 0.435]} material={mats.aluminumDark}>
             <boxGeometry args={[0.06, 2.42, 0.05]} />
-            <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.36} metalness={0.68} />
           </mesh>
 
           {/* Stacked 1U / 2U metallic server blades */}
           {bladeYs.map((by, bi) => (
             <group key={bi} position={[0, by, 0.02]}>
-              <mesh>
+              <mesh receiveShadow material={mats.slateMid}>
                 <boxGeometry args={[0.76, bi % 4 === 0 ? 0.16 : 0.138, 0.76]} />
-                <meshStandardMaterial
-                  color="#161f2e"
-                  roughness={0.4}
-                  metalness={0.64}
-                />
               </mesh>
-              <mesh position={[0, 0, 0.382]}>
+              <mesh position={[0, 0, 0.382]} material={mats.bladeFace}>
                 <planeGeometry args={[0.75, bi % 4 === 0 ? 0.155 : 0.132]} />
-                <meshStandardMaterial
-                  map={bladeTex}
-                  roughness={0.38}
-                  metalness={0.62}
-                />
               </mesh>
             </group>
           ))}
 
           {/* Smoked glass front door pane + slim vertical anodized handle */}
-          <mesh position={[0, 1.3, 0.45]}>
+          <mesh position={[0, 1.3, 0.45]} material={mats.smokedGlass}>
             <planeGeometry args={[0.76, 2.34]} />
-            <meshStandardMaterial
-              color={COLORS.glassTint}
-              roughness={0.14}
-              metalness={0.22}
-              transparent
-              opacity={0.18}
-              depthWrite={false}
-            />
           </mesh>
-          <mesh position={[0.33, 1.24, 0.47]}>
+          <mesh position={[0.33, 1.24, 0.47]} receiveShadow material={mats.aluminumTrim}>
             <boxGeometry args={[0.024, 0.36, 0.026]} />
-            <meshStandardMaterial color={COLORS.metalEdge} roughness={0.3} metalness={0.8} />
           </mesh>
 
-          {/* Sleek top cabinet status light bar */}
-          <mesh position={[0, 2.515, 0.474]}>
+          {/* Sleek top cabinet status light bar (animated emissive pulse) */}
+          <mesh position={[0, 2.515, 0.474]} userData={{ noMerge: true }}>
             <boxGeometry args={[0.64, 0.016, 0.012]} />
-            <meshStandardMaterial
+            <meshLambertMaterial
               ref={(el) => {
                 topBarRefs.current[rIdx] = el;
               }}
@@ -1157,9 +1132,8 @@ function ServerRackCluster({
           </mesh>
 
           {/* Top cable-entry grommet conduit dropping up into the overhead tray */}
-          <mesh position={[0, 2.61, -0.18]}>
+          <mesh position={[0, 2.61, -0.18]} material={mats.matteDark}>
             <cylinderGeometry args={[0.055, 0.065, 0.18, 12]} />
-            <meshStandardMaterial color="#141b26" roughness={0.55} metalness={0.45} />
           </mesh>
         </group>
       ))}
@@ -1169,6 +1143,7 @@ function ServerRackCluster({
         ref={ledMeshRef}
         args={[undefined, undefined, ledMatrices.length]}
         frustumCulled={false}
+        userData={{ noMerge: true }}
       >
         <boxGeometry args={[0.022, 0.014, 0.016]} />
         <meshBasicMaterial color="#ffffff" toneMapped={false} />
@@ -1177,11 +1152,11 @@ function ServerRackCluster({
       {/* Overhead Industrial Steel Cable Trays (y = 2.68) */}
       <group position={[0, 2.68, 0]} name="overhead-cable-trays">
         {/* Left rack bank ladder tray */}
-        <CableTraySpan x1={-5.35} z1={-3.65} x2={-1.75} z2={-4.15} />
+        <CableTraySpan x1={-5.35} z1={-3.65} x2={-1.75} z2={-4.15} mats={mats} />
         {/* Right rack bank ladder tray */}
-        <CableTraySpan x1={2.05} z1={-4.15} x2={5.35} z2={-3.65} />
+        <CableTraySpan x1={2.05} z1={-4.15} x2={5.35} z2={-3.65} mats={mats} />
         {/* Rear high cross-bridge uniting left & right rack banks behind center stage */}
-        <CableTraySpan x1={-2.1} z1={-4.38} x2={2.3} z2={-4.38} />
+        <CableTraySpan x1={-2.1} z1={-4.38} x2={2.3} z2={-4.38} mats={mats} />
       </group>
     </group>
   );
@@ -1192,11 +1167,13 @@ function CableTraySpan({
   z1,
   x2,
   z2,
+  mats,
 }: {
   x1: number;
   z1: number;
   x2: number;
   z2: number;
+  mats: LabSharedMaterials;
 }) {
   const dx = x2 - x1;
   const dz = z2 - z1;
@@ -1209,43 +1186,32 @@ function CableTraySpan({
   return (
     <group position={[cx, 0, cz]} rotation={[0, rotY, 0]}>
       {/* Front & rear anodized steel side rails */}
-      <mesh position={[0, 0, 0.14]}>
+      <mesh position={[0, 0, 0.14]} material={mats.aluminumDark}>
         <boxGeometry args={[length, 0.055, 0.026]} />
-        <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.44} metalness={0.68} />
       </mesh>
-      <mesh position={[0, 0, -0.14]}>
+      <mesh position={[0, 0, -0.14]} material={mats.aluminumDark}>
         <boxGeometry args={[length, 0.055, 0.026]} />
-        <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.44} metalness={0.68} />
       </mesh>
 
       {/* Ladder cross rungs */}
       {Array.from({ length: rungs }, (_, i) => {
         const rx = -length * 0.5 + (i + 0.5) * (length / rungs);
         return (
-          <mesh key={i} position={[rx, -0.02, 0]}>
+          <mesh key={i} position={[rx, -0.02, 0]} receiveShadow material={mats.aluminumTrim}>
             <boxGeometry args={[0.026, 0.016, 0.28]} />
-            <meshStandardMaterial color={COLORS.aluminumTrim} roughness={0.5} metalness={0.65} />
           </mesh>
         );
       })}
 
       {/* Dark bundled power & fiber conduits + restrained emerald fiber tracer */}
-      <mesh position={[0, 0.008, -0.05]} rotation={[0, 0, Math.PI / 2]}>
+      <mesh position={[0, 0.008, -0.05]} rotation={[0, 0, Math.PI / 2]} material={mats.matteDark}>
         <cylinderGeometry args={[0.022, 0.022, length * 0.99, 8]} />
-        <meshStandardMaterial color="#0b1018" roughness={0.6} metalness={0.2} />
       </mesh>
-      <mesh position={[0, 0.006, 0.015]} rotation={[0, 0, Math.PI / 2]}>
+      <mesh position={[0, 0.006, 0.015]} rotation={[0, 0, Math.PI / 2]} material={mats.matteDark}>
         <cylinderGeometry args={[0.018, 0.018, length * 0.99, 8]} />
-        <meshStandardMaterial color="#151e2b" roughness={0.55} metalness={0.25} />
       </mesh>
-      <mesh position={[0, 0.018, 0.068]} rotation={[0, 0, Math.PI / 2]}>
+      <mesh position={[0, 0.018, 0.068]} rotation={[0, 0, Math.PI / 2]} material={mats.fiberTracer}>
         <cylinderGeometry args={[0.009, 0.009, length * 0.99, 8]} />
-        <meshStandardMaterial
-          color={COLORS.tealDeep}
-          emissive={COLORS.emerald}
-          emissiveIntensity={0.45}
-          roughness={0.35}
-        />
       </mesh>
     </group>
   );
@@ -1258,7 +1224,7 @@ interface WorkstationProps {
   position: [number, number, number];
   rotationY: number;
   mirrorSide: boolean;
-  walnutTex: THREE.CanvasTexture;
+  mats: LabSharedMaterials;
   curvedScreenGeo: THREE.BufferGeometry;
   curvedBackGeo: THREE.BufferGeometry;
   screens: ScreenController;
@@ -1270,7 +1236,7 @@ function DeveloperWorkstation({
   position,
   rotationY,
   mirrorSide,
-  walnutTex,
+  mats,
   curvedScreenGeo,
   curvedBackGeo,
   screens,
@@ -1295,177 +1261,132 @@ function DeveloperWorkstation({
   return (
     <group position={position} rotation={[0, rotationY, 0]} name={name}>
       {/* Charcoal walnut tabletop */}
-      <mesh position={[0, 0.78, 0]} castShadow receiveShadow>
+      <mesh position={[0, 0.78, 0]} receiveShadow material={mats.walnut}>
         <boxGeometry args={[1.44, 0.04, 0.64]} />
-        <meshStandardMaterial
-          map={walnutTex}
-          roughness={0.56}
-          metalness={0.08}
-        />
       </mesh>
       {/* Slim dark anodized aluminum edge trim around tabletop */}
-      <mesh position={[0, 0.78, 0.322]}>
+      <mesh position={[0, 0.78, 0.322]} receiveShadow material={mats.aluminumTrim}>
         <boxGeometry args={[1.444, 0.022, 0.008]} />
-        <meshStandardMaterial color={COLORS.aluminumTrim} roughness={0.34} metalness={0.78} />
       </mesh>
 
       {/* Slender architectural dual-post legs + rear steel crossbar */}
       {[-0.64, 0.64].map((lx, idx) => (
         <group key={idx} position={[lx, 0, 0]}>
-          <mesh position={[0, 0.38, -0.22]} castShadow>
+          <mesh position={[0, 0.38, -0.22]} material={mats.aluminumDark}>
             <boxGeometry args={[0.042, 0.76, 0.052]} />
-            <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.38} metalness={0.72} />
           </mesh>
-          <mesh position={[0, 0.38, 0.2]} castShadow>
+          <mesh position={[0, 0.38, 0.2]} material={mats.aluminumDark}>
             <boxGeometry args={[0.042, 0.76, 0.052]} />
-            <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.38} metalness={0.72} />
           </mesh>
-          <mesh position={[0, 0.02, -0.01]} receiveShadow>
+          <mesh position={[0, 0.02, -0.01]} receiveShadow material={mats.rackSlate}>
             <boxGeometry args={[0.048, 0.036, 0.56]} />
-            <meshStandardMaterial color={COLORS.slateDark} roughness={0.4} metalness={0.68} />
           </mesh>
-          <mesh position={[0, 0.735, -0.01]}>
+          <mesh position={[0, 0.735, -0.01]} material={mats.aluminumDark}>
             <boxGeometry args={[0.044, 0.032, 0.52]} />
-            <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.4} metalness={0.72} />
           </mesh>
         </group>
       ))}
-      <mesh position={[0, 0.62, -0.22]}>
+      <mesh position={[0, 0.62, -0.22]} receiveShadow material={mats.rackSlate}>
         <boxGeometry args={[1.26, 0.05, 0.034]} />
-        <meshStandardMaterial color={COLORS.slateDark} roughness={0.42} metalness={0.68} />
       </mesh>
 
       {/* Under-desk recessed cable spine */}
-      <mesh position={[0, 0.69, -0.2]}>
+      <mesh position={[0, 0.69, -0.2]} material={mats.matteDark}>
         <boxGeometry args={[0.92, 0.05, 0.09]} />
-        <meshStandardMaterial color="#0e141f" roughness={0.6} metalness={0.4} />
       </mesh>
 
       {/* Dark aluminum PC tower nestled under outer desk edge */}
       <group position={[sign * -0.45, 0, -0.02]}>
-        <mesh position={[0, 0.24, 0]} castShadow receiveShadow>
+        <mesh position={[0, 0.24, 0]} receiveShadow material={mats.rackSlate}>
           <boxGeometry args={[0.21, 0.48, 0.44]} />
-          <meshStandardMaterial color={COLORS.slateDark} roughness={0.36} metalness={0.7} />
         </mesh>
         {/* Front dark tempered glass panel revealing dual teal cooling fan rings */}
-        <mesh position={[0, 0.24, 0.222]}>
+        <mesh position={[0, 0.24, 0.222]} material={mats.pcGlass}>
           <planeGeometry args={[0.18, 0.44]} />
-          <meshStandardMaterial
-            color="#07111a"
-            roughness={0.12}
-            metalness={0.3}
-          />
         </mesh>
-        <mesh ref={fanRing1Ref} position={[0, 0.31, 0.226]}>
+        <mesh ref={fanRing1Ref} position={[0, 0.31, 0.226]} userData={{ noMerge: true }}>
           <ringGeometry args={[0.046, 0.058, 24]} />
           <meshBasicMaterial color={COLORS.emerald} toneMapped={false} />
         </mesh>
-        <mesh ref={fanRing2Ref} position={[0, 0.16, 0.226]}>
+        <mesh ref={fanRing2Ref} position={[0, 0.16, 0.226]} userData={{ noMerge: true }}>
           <ringGeometry args={[0.046, 0.058, 24]} />
           <meshBasicMaterial color={COLORS.tealDeep} toneMapped={false} />
         </mesh>
         {/* Subtle vertical anodized power bar */}
-        <mesh position={[0.088, 0.41, 0.225]}>
+        <mesh position={[0.088, 0.41, 0.225]} material={mats.emeraldBrightBasic}>
           <boxGeometry args={[0.008, 0.06, 0.006]} />
-          <meshBasicMaterial color={COLORS.emeraldBright} toneMapped={false} />
         </mesh>
       </group>
 
       {/* Desk mat, low-profile illuminated mechanical keyboard, mouse & encoder puck */}
-      <mesh position={[0.05 * sign, 0.802, 0.12]} receiveShadow>
+      <mesh position={[0.05 * sign, 0.802, 0.12]} material={mats.matteDark}>
         <boxGeometry args={[0.72, 0.004, 0.3]} />
-        <meshStandardMaterial color="#0e131b" roughness={0.86} metalness={0.04} />
       </mesh>
       {/* Keyboard chassis + subtle emerald underglow line */}
       <group position={[0.0 * sign, 0.812, 0.12]}>
-        <mesh castShadow>
+        <mesh material={mats.aluminumDark}>
           <boxGeometry args={[0.34, 0.016, 0.125]} />
-          <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.38} metalness={0.62} />
         </mesh>
-        <mesh position={[0, 0.009, 0]}>
+        <mesh position={[0, 0.009, 0]} material={mats.keyboardKeys}>
           <boxGeometry args={[0.315, 0.004, 0.102]} />
-          <meshStandardMaterial
-            color="#101824"
-            emissive={COLORS.tealDeep}
-            emissiveIntensity={0.42}
-            roughness={0.5}
-          />
         </mesh>
       </group>
       {/* Sculpted mouse */}
-      <mesh position={[0.25 * sign, 0.814, 0.13]} scale={[1, 0.52, 1.55]}>
+      <mesh position={[0.25 * sign, 0.814, 0.13]} scale={[1, 0.52, 1.55]} material={mats.matteDark}>
         <sphereGeometry args={[0.032, 14, 10]} />
-        <meshStandardMaterial color="#1b2433" roughness={0.38} metalness={0.45} />
       </mesh>
       {/* Aluminum rotary macro dial puck with subtle emerald ring */}
       <group position={[-0.24 * sign, 0.814, 0.14]}>
-        <mesh>
+        <mesh receiveShadow material={mats.aluminumTrim}>
           <cylinderGeometry args={[0.032, 0.036, 0.022, 20]} />
-          <meshStandardMaterial color={COLORS.aluminumTrim} roughness={0.3} metalness={0.82} />
         </mesh>
-        <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]} material={mats.emeraldBrightBasic}>
           <ringGeometry args={[0.031, 0.035, 24]} />
-          <meshBasicMaterial color={COLORS.emerald} toneMapped={false} />
         </mesh>
       </group>
 
       {/* Articulated Monitor Arm Riser (bolted at rear center) */}
       <group position={[0, 0.8, -0.24]}>
-        <mesh position={[0, 0.018, 0]}>
+        <mesh position={[0, 0.018, 0]} material={mats.aluminumDark}>
           <boxGeometry args={[0.14, 0.036, 0.12]} />
-          <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.36} metalness={0.78} />
         </mesh>
-        <mesh position={[0, 0.24, 0]}>
+        <mesh position={[0, 0.24, 0]} receiveShadow material={mats.aluminumTrim}>
           <cylinderGeometry args={[0.022, 0.026, 0.44, 12]} />
-          <meshStandardMaterial color={COLORS.aluminumTrim} roughness={0.35} metalness={0.78} />
         </mesh>
         {/* Horizontal articulated arm crossbars extending cleanly behind all 3 monitors */}
-        <mesh position={[0, 0.36, 0.03]}>
+        <mesh position={[0, 0.36, 0.03]} material={mats.aluminumDark}>
           <boxGeometry args={[1.18, 0.026, 0.03]} />
-          <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.36} metalness={0.75} />
         </mesh>
-        <mesh position={[0, 0.36, 0.065]}>
+        <mesh position={[0, 0.36, 0.065]} receiveShadow material={mats.aluminumTrim}>
           <boxGeometry args={[0.044, 0.038, 0.08]} />
-          <meshStandardMaterial color={COLORS.aluminumTrim} roughness={0.36} metalness={0.75} />
         </mesh>
         {/* Outer monitor side arm links */}
-        <mesh position={[-sign * 0.56, 0.36, 0.11]} rotation={[0, sign * 0.32, 0]}>
+        <mesh position={[-sign * 0.56, 0.36, 0.11]} rotation={[0, sign * 0.32, 0]} receiveShadow material={mats.aluminumTrim}>
           <boxGeometry args={[0.032, 0.032, 0.16]} />
-          <meshStandardMaterial color={COLORS.aluminumTrim} roughness={0.36} metalness={0.75} />
         </mesh>
-        <mesh position={[sign * 0.58, 0.36, 0.11]} rotation={[0, -sign * 0.34, 0]}>
+        <mesh position={[sign * 0.58, 0.36, 0.11]} rotation={[0, -sign * 0.34, 0]} receiveShadow material={mats.aluminumTrim}>
           <boxGeometry args={[0.032, 0.032, 0.16]} />
-          <meshStandardMaterial color={COLORS.aluminumTrim} roughness={0.36} metalness={0.75} />
         </mesh>
       </group>
 
       {/* 1) Center Curved Ultrawide Monitor (facing +Z toward hero camera!) */}
       <group position={[0, 1.15, -0.11]}>
-        <mesh geometry={curvedBackGeo} position={[0, 0, -0.016]}>
-          <meshStandardMaterial
-            color="#121823"
-            roughness={0.38}
-            metalness={0.68}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        <mesh geometry={curvedScreenGeo}>
+        <mesh geometry={curvedBackGeo} position={[0, 0, -0.016]} material={mats.monitorBezel} />
+        <mesh geometry={curvedScreenGeo} userData={{ noMerge: true }}>
           <meshBasicMaterial map={screens.ultrawideTex} toneMapped={false} />
         </mesh>
         {/* Subtle bottom chin power LED */}
-        <mesh position={[0, -0.184, -0.004]}>
+        <mesh position={[0, -0.184, -0.004]} material={mats.emeraldBrightBasic}>
           <boxGeometry args={[0.028, 0.005, 0.012]} />
-          <meshBasicMaterial color={COLORS.emeraldBright} toneMapped={false} />
         </mesh>
       </group>
 
       {/* 2) Outer Vertical Portrait Code Monitor */}
       <group position={[-sign * 0.56, 1.21, -0.03]} rotation={[0, sign * 0.32, 0]}>
-        <mesh position={[0, 0, -0.014]}>
+        <mesh position={[0, 0, -0.014]} material={mats.monitorBezel}>
           <boxGeometry args={[0.315, 0.54, 0.022]} />
-          <meshStandardMaterial color="#121823" roughness={0.38} metalness={0.68} />
         </mesh>
-        <mesh position={[0, 0, 0.002]}>
+        <mesh position={[0, 0, 0.002]} userData={{ noMerge: true }}>
           <planeGeometry args={[0.295, 0.518]} />
           <meshBasicMaterial map={screens.verticalTex} toneMapped={false} />
         </mesh>
@@ -1473,11 +1394,10 @@ function DeveloperWorkstation({
 
       {/* 3) Inner Landscape Telemetry / Waveform Monitor */}
       <group position={[sign * 0.59, 1.16, -0.03]} rotation={[0, -sign * 0.34, 0]}>
-        <mesh position={[0, 0, -0.014]}>
+        <mesh position={[0, 0, -0.014]} material={mats.monitorBezel}>
           <boxGeometry args={[0.455, 0.285, 0.022]} />
-          <meshStandardMaterial color="#121823" roughness={0.38} metalness={0.68} />
         </mesh>
-        <mesh position={[0, 0, 0.002]}>
+        <mesh position={[0, 0, 0.002]} userData={{ noMerge: true }}>
           <planeGeometry args={[0.435, 0.265]} />
           <meshBasicMaterial map={screens.telemetryTex} toneMapped={false} />
         </mesh>
@@ -1490,8 +1410,9 @@ function DeveloperWorkstation({
 // Main Component: IntroTechLab
 // ---------------------------------------------------------------------------
 export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX.Element {
+  const labRootRef = useRef<THREE.Group>(null);
   const timeRef = useRef(0);
-  // Build procedural textures & controllers once
+  // Build procedural textures, shared materials & controllers once
   const resources = useMemo(() => {
     const floor = createFloorTextures();
     const bladeTex = createServerBladeTexture();
@@ -1502,6 +1423,92 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
 
     const curvedScreenGeo = createCurvedMonitorGeometry(0.76, 0.35, 1.38, 24);
     const curvedBackGeo = createCurvedMonitorGeometry(0.79, 0.38, 1.38, 24);
+
+    // Shared material instances so mergeStaticHierarchy collapses 300+ static meshes into ~17 draw calls
+    const materials: LabSharedMaterials = {
+      floor: new THREE.MeshPhongMaterial({
+        map: floor.map,
+        bumpMap: floor.bumpMap,
+        bumpScale: 0.008,
+        shininess: 65,
+        specular: '#475569',
+      }),
+      bladeFace: new THREE.MeshLambertMaterial({
+        map: bladeTex,
+      }),
+      walnut: new THREE.MeshLambertMaterial({
+        map: walnutTex,
+      }),
+      wall: new THREE.MeshLambertMaterial({
+        map: wallTex,
+      }),
+      rackSlate: new THREE.MeshLambertMaterial({
+        color: COLORS.slateDark,
+      }),
+      slateMid: new THREE.MeshLambertMaterial({
+        color: COLORS.slateMid,
+      }),
+      matteDark: new THREE.MeshLambertMaterial({
+        color: COLORS.voidBg,
+      }),
+      aluminumDark: new THREE.MeshPhongMaterial({
+        color: COLORS.aluminumDark,
+        shininess: 75,
+        specular: '#64748b',
+      }),
+      aluminumTrim: new THREE.MeshPhongMaterial({
+        color: COLORS.aluminumTrim,
+        shininess: 85,
+        specular: '#94a3b8',
+      }),
+      fiberTracer: new THREE.MeshLambertMaterial({
+        color: COLORS.tealDeep,
+        emissive: COLORS.emerald,
+        emissiveIntensity: 0.45,
+      }),
+      keyboardKeys: new THREE.MeshLambertMaterial({
+        color: '#101824',
+        emissive: COLORS.tealDeep,
+        emissiveIntensity: 0.42,
+      }),
+      pcGlass: new THREE.MeshPhongMaterial({
+        color: '#07111a',
+        shininess: 90,
+        specular: '#cbd5e1',
+      }),
+      smokedGlass: new THREE.MeshPhongMaterial({
+        color: COLORS.glassTint,
+        shininess: 90,
+        specular: '#94a3b8',
+        transparent: true,
+        opacity: 0.18,
+        depthWrite: false,
+      }),
+      monitorBezel: new THREE.MeshLambertMaterial({
+        color: '#121823',
+        side: THREE.DoubleSide,
+      }),
+      lightStrip: new THREE.MeshBasicMaterial({
+        color: COLORS.lightStrip,
+        toneMapped: false,
+      }),
+      tealAccentBasic: new THREE.MeshBasicMaterial({
+        color: COLORS.tealDeep,
+        transparent: true,
+        opacity: 0.75,
+        toneMapped: false,
+      }),
+      emeraldBrightBasic: new THREE.MeshBasicMaterial({
+        color: COLORS.emeraldBright,
+        toneMapped: false,
+      }),
+      emeraldSeam: new THREE.MeshBasicMaterial({
+        color: COLORS.emerald,
+        transparent: true,
+        opacity: 0.5,
+        toneMapped: false,
+      }),
+    };
 
     // Custom animated shader materials for recessed emerald-teal floor guide strips
     const createGuideMat = (speed: number, phase: number) =>
@@ -1533,17 +1540,25 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
       screens,
       curvedScreenGeo,
       curvedBackGeo,
+      materials,
       guideMatCenter,
       guideMatLeft,
       guideMatRight,
     };
   }, []);
 
+  // Merge all static lab architecture, racks, desks, cable trays & fixtures once on mount
+  useLayoutEffect(() => {
+    const root = labRootRef.current;
+    if (!root) return;
+    const res = mergeStaticHierarchy(root);
+    return () => res.dispose();
+  }, []);
+
   // Clean GPU resource disposal on unmount
   useEffect(() => {
     return () => {
       resources.floor.map.dispose();
-      resources.floor.roughnessMap.dispose();
       resources.floor.bumpMap.dispose();
       resources.bladeTex.dispose();
       resources.walnutTex.dispose();
@@ -1552,6 +1567,7 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
       resources.screens.dispose();
       resources.curvedScreenGeo.dispose();
       resources.curvedBackGeo.dispose();
+      Object.values(resources.materials).forEach((m) => m.dispose());
       resources.guideMatCenter.dispose();
       resources.guideMatLeft.dispose();
       resources.guideMatRight.dispose();
@@ -1577,40 +1593,7 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
   const lightBarZs = [-1.85, -3.35, -4.85];
 
   return (
-    <group name="intro-tech-lab">
-      {/* -------------------------------------------------------------------
-          Subtle Localized Lab Fill / Rim Lights (keeps blacks luminous slate,
-          never harsh or flat, tight distance so foreground stays balanced)
-      ------------------------------------------------------------------- */}
-      <pointLight
-        position={[-2.9, 1.85, -3.1]}
-        color="#10b981"
-        intensity={2.6}
-        distance={6.8}
-        decay={2}
-      />
-      <pointLight
-        position={[3.1, 1.85, -3.1]}
-        color="#14b8a6"
-        intensity={2.6}
-        distance={6.8}
-        decay={2}
-      />
-      <pointLight
-        position={[0, 2.35, -4.9]}
-        color="#34d399"
-        intensity={3.2}
-        distance={8.5}
-        decay={2}
-      />
-      <pointLight
-        position={[0, 3.9, -2.5]}
-        color="#cbd5e1"
-        intensity={3.5}
-        distance={9.0}
-        decay={2}
-      />
-
+    <group ref={labRootRef} name="intro-tech-lab">
       {/* -------------------------------------------------------------------
           1. Brushed Dark Architectural Floor & Studio Deck (y = -0.002)
       ------------------------------------------------------------------- */}
@@ -1619,22 +1602,14 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
         rotation={[-Math.PI / 2, 0, 0]}
         receiveShadow
         name="lab-floor-deck"
+        material={resources.materials.floor}
       >
         <planeGeometry args={[22, 16]} />
-        <meshStandardMaterial
-          map={resources.floor.map}
-          roughnessMap={resources.floor.roughnessMap}
-          bumpMap={resources.floor.bumpMap}
-          bumpScale={0.008}
-          roughness={0.56}
-          metalness={0.28}
-        />
       </mesh>
 
       {/* Low-profile brushed threshold dividing Neo's stage from the tech bay */}
-      <mesh position={[0, 0.001, -1.82]} receiveShadow>
+      <mesh position={[0, 0.001, -1.82]} receiveShadow material={resources.materials.aluminumTrim}>
         <boxGeometry args={[10.8, 0.004, 0.08]} />
-        <meshStandardMaterial color={COLORS.aluminumTrim} roughness={0.38} metalness={0.7} />
       </mesh>
 
       {/* Recessed emerald-teal hairline floor guide strips leading back into the bay */}
@@ -1644,6 +1619,7 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
           position={[-0.75, 0.004, -3.72]}
           rotation={[-Math.PI / 2, 0, 0]}
           material={resources.guideMatCenter}
+          userData={{ noMerge: true }}
         >
           <planeGeometry args={[0.045, 3.76]} />
         </mesh>
@@ -1651,6 +1627,7 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
           position={[0.75, 0.004, -3.72]}
           rotation={[-Math.PI / 2, 0, 0]}
           material={resources.guideMatCenter}
+          userData={{ noMerge: true }}
         >
           <planeGeometry args={[0.045, 3.76]} />
         </mesh>
@@ -1660,6 +1637,7 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
           position={[-2.05, 0.004, -3.72]}
           rotation={[-Math.PI / 2, 0, -0.14]}
           material={resources.guideMatLeft}
+          userData={{ noMerge: true }}
         >
           <planeGeometry args={[0.036, 3.85]} />
         </mesh>
@@ -1667,14 +1645,14 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
           position={[2.05, 0.004, -3.72]}
           rotation={[-Math.PI / 2, 0, 0.14]}
           material={resources.guideMatRight}
+          userData={{ noMerge: true }}
         >
           <planeGeometry args={[0.036, 3.85]} />
         </mesh>
 
         {/* Crisp transverse recessed seam right in front of the Matrix glass wall */}
-        <mesh position={[0, 0.004, -5.52]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh position={[0, 0.004, -5.52]} rotation={[-Math.PI / 2, 0, 0]} material={resources.materials.emeraldSeam}>
           <planeGeometry args={[10.8, 0.024]} />
-          <meshBasicMaterial color={COLORS.emerald} transparent opacity={0.5} toneMapped={false} />
         </mesh>
       </group>
 
@@ -1683,36 +1661,23 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
         {[-1, 1].map((side) => (
           <group key={side} position={[side * 5.4, 0, 0]}>
             {/* Slatted anodized slate wall */}
-            <mesh position={[side * 0.14, 2.6, -2.1]} receiveShadow>
+            <mesh position={[side * 0.14, 2.6, -2.1]} receiveShadow material={resources.materials.wall}>
               <boxGeometry args={[0.16, 5.2, 7.6]} />
-              <meshStandardMaterial
-                map={resources.wallTex}
-                roughness={0.52}
-                metalness={0.34}
-              />
             </mesh>
             {/* Grounded dark steel baseboard skirting */}
-            <mesh position={[side * 0.04, 0.08, -2.1]}>
+            <mesh position={[side * 0.04, 0.08, -2.1]} receiveShadow material={resources.materials.rackSlate}>
               <boxGeometry args={[0.08, 0.16, 7.6]} />
-              <meshStandardMaterial color={COLORS.slateDark} roughness={0.42} metalness={0.62} />
             </mesh>
             {/* Structural chamfered steel columns */}
             {sideColumnZs.map((cz, ci) => (
               <group key={ci} position={[0, 0, cz]}>
-                <mesh position={[0, 2.45, 0]} castShadow receiveShadow>
+                <mesh position={[0, 2.45, 0]} receiveShadow material={resources.materials.slateMid}>
                   <boxGeometry args={[0.26, 4.9, 0.28]} />
-                  <meshStandardMaterial color={COLORS.slateMid} roughness={0.38} metalness={0.66} />
                 </mesh>
                 {/* Thin recessed vertical emerald accent slit on rear columns */}
                 {ci < 2 && (
-                  <mesh position={[-side * 0.132, 2.15, 0]}>
+                  <mesh position={[-side * 0.132, 2.15, 0]} material={resources.materials.tealAccentBasic}>
                     <boxGeometry args={[0.008, 2.65, 0.018]} />
-                    <meshBasicMaterial
-                      color={COLORS.tealDeep}
-                      transparent
-                      opacity={0.78}
-                      toneMapped={false}
-                    />
                   </mesh>
                 )}
               </group>
@@ -1721,9 +1686,8 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
         ))}
 
         {/* Rear ceiling fascia soffit framing top of the glass wall */}
-        <mesh position={[0, 4.35, -5.62]}>
+        <mesh position={[0, 4.35, -5.62]} receiveShadow material={resources.materials.rackSlate}>
           <boxGeometry args={[12.4, 0.56, 0.44]} />
-          <meshStandardMaterial color={COLORS.slateDark} roughness={0.45} metalness={0.58} />
         </mesh>
       </group>
 
@@ -1731,52 +1695,40 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
           2. Matrix Digital Code Rain Architectural Glass Wall (z = -5.8)
       ------------------------------------------------------------------- */}
       <group name="matrix-glass-wall">
-        {/* Live-animated 512×256 code rain display plane */}
-        <mesh position={[0, 3.35, -5.8]}>
+        {/* Live-animated 384×192 code rain display plane */}
+        <mesh position={[0, 3.35, -5.8]} userData={{ noMerge: true }}>
           <planeGeometry args={[14, 7.5]} />
           <meshBasicMaterial map={resources.matrixRain.texture} color="#eafaf3" toneMapped={false} />
         </mesh>
 
         {/* Tinted sleek architectural glass front sheet catching subtle highlights */}
-        <mesh position={[0, 3.35, -5.64]}>
+        <mesh position={[0, 3.35, -5.64]} material={resources.materials.smokedGlass}>
           <planeGeometry args={[14, 7.5]} />
-          <meshStandardMaterial
-            color="#0b1a22"
-            roughness={0.09}
-            metalness={0.28}
-            transparent
-            opacity={0.18}
-            depthWrite={false}
-          />
         </mesh>
 
         {/* Vertical dark anodized mullion dividers */}
         {mullionXs.map((mx) => (
-          <mesh key={mx} position={[mx, 2.55, -5.6]}>
+          <mesh key={mx} position={[mx, 2.55, -5.6]} receiveShadow material={resources.materials.rackSlate}>
             <boxGeometry args={[0.082, 5.2, 0.12]} />
-            <meshStandardMaterial color={COLORS.slateDark} roughness={0.36} metalness={0.72} />
           </mesh>
         ))}
 
         {/* Sleek horizontal glass wall transoms & grounded bottom curb */}
-        <mesh position={[0, 1.72, -5.6]}>
+        <mesh position={[0, 1.72, -5.6]} material={resources.materials.aluminumDark}>
           <boxGeometry args={[12.0, 0.048, 0.08]} />
-          <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.38} metalness={0.72} />
         </mesh>
-        <mesh position={[0, 3.32, -5.6]}>
+        <mesh position={[0, 3.32, -5.6]} material={resources.materials.aluminumDark}>
           <boxGeometry args={[12.0, 0.052, 0.09]} />
-          <meshStandardMaterial color={COLORS.aluminumDark} roughness={0.38} metalness={0.72} />
         </mesh>
-        <mesh position={[0, 0.075, -5.6]}>
+        <mesh position={[0, 0.075, -5.6]} receiveShadow material={resources.materials.rackSlate}>
           <boxGeometry args={[12.0, 0.15, 0.16]} />
-          <meshStandardMaterial color={COLORS.slateDark} roughness={0.42} metalness={0.62} />
         </mesh>
       </group>
 
       {/* -------------------------------------------------------------------
           3. Four Detailed 3D Server Racks + Overhead Cable Trays
       ------------------------------------------------------------------- */}
-      <ServerRackCluster bladeTex={resources.bladeTex} active={active} />
+      <ServerRackCluster mats={resources.materials} active={active} />
 
       {/* -------------------------------------------------------------------
           4. Two Curved Multi-Monitor Developer Workstations
@@ -1785,7 +1737,7 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
         position={[-2.55, 0, -2.25]}
         rotationY={0.34}
         mirrorSide={false}
-        walnutTex={resources.walnutTex}
+        mats={resources.materials}
         curvedScreenGeo={resources.curvedScreenGeo}
         curvedBackGeo={resources.curvedBackGeo}
         screens={resources.screens}
@@ -1796,7 +1748,7 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
         position={[2.75, 0, -2.35]}
         rotationY={-0.34}
         mirrorSide
-        walnutTex={resources.walnutTex}
+        mats={resources.materials}
         curvedScreenGeo={resources.curvedScreenGeo}
         curvedBackGeo={resources.curvedBackGeo}
         screens={resources.screens}
@@ -1809,32 +1761,23 @@ export function IntroTechLab({ active = true }: { active?: boolean }): React.JSX
       ------------------------------------------------------------------- */}
       <group name="overhead-light-fixtures">
         {/* Dark architectural ceiling deck closing the studio silhouette */}
-        <mesh position={[0, 4.46, -2.6]} rotation={[Math.PI / 2, 0, 0]}>
+        <mesh position={[0, 4.46, -2.6]} rotation={[Math.PI / 2, 0, 0]} material={resources.materials.matteDark}>
           <planeGeometry args={[13.2, 8.2]} />
-          <meshStandardMaterial color={COLORS.wallBase} roughness={0.78} metalness={0.22} />
         </mesh>
 
         {lightBarZs.map((lz, idx) => (
           <group key={idx} position={[0, 4.2, lz]}>
             {/* Slim recessed anodized linear fixture housing */}
-            <mesh>
+            <mesh receiveShadow material={resources.materials.rackSlate}>
               <boxGeometry args={[8.8, 0.068, 0.12]} />
-              <meshStandardMaterial color={COLORS.lightHousing} roughness={0.42} metalness={0.68} />
             </mesh>
             {/* Clean diffused studio linear strip */}
-            <mesh position={[0, -0.036, 0]}>
+            <mesh position={[0, -0.036, 0]} material={resources.materials.lightStrip}>
               <boxGeometry args={[8.4, 0.008, 0.058]} />
-              <meshBasicMaterial color={COLORS.lightStrip} toneMapped={false} />
             </mesh>
             {/* Restrained emerald-teal flanking hairline edge */}
-            <mesh position={[0, -0.035, 0.044]}>
+            <mesh position={[0, -0.035, 0.044]} material={resources.materials.tealAccentBasic}>
               <boxGeometry args={[8.4, 0.006, 0.008]} />
-              <meshBasicMaterial
-                color={COLORS.tealDeep}
-                transparent
-                opacity={0.72}
-                toneMapped={false}
-              />
             </mesh>
           </group>
         ))}

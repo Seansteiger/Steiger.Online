@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Space_Grotesk, Inter, JetBrains_Mono } from 'next/font/google';
+import { Space_Grotesk, Inter, JetBrains_Mono, Oxanium } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '@/context/ThemeContext';
 
@@ -19,6 +19,15 @@ const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
   variable: '--font-mono',
   display: 'swap',
+  preload: false,
+});
+
+const oxanium = Oxanium({
+  subsets: ['latin'],
+  weight: ['600', '700'],
+  variable: '--font-oxanium',
+  display: 'swap',
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -151,7 +160,7 @@ export default function RootLayout({
   };
 
   return (
-    <html lang="en" className={`${spaceGrotesk.variable} ${inter.variable} ${jetbrainsMono.variable}`}>
+    <html lang="en" className={`${spaceGrotesk.variable} ${inter.variable} ${jetbrainsMono.variable} ${oxanium.variable}`}>
       <head>
         <script
           type="application/ld+json"

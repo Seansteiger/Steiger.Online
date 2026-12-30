@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export interface PBRTextureSet {
   map: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
+  bumpMap?: THREE.CanvasTexture;
   roughnessMap?: THREE.CanvasTexture;
 }
 
@@ -26,13 +26,19 @@ export type PBRMaterialKey =
 
 interface BaseCanvasSet {
   colorCanvas: HTMLCanvasElement;
-  bumpCanvas: HTMLCanvasElement;
-  roughnessCanvas: HTMLCanvasElement;
+  bumpCanvas?: HTMLCanvasElement;
 }
 
-const TEX_SIZE = 256;
+const TEX_SIZE = 96;
 const TEX_SCALE = TEX_SIZE / 512;
 const TEX_SQRT_SCALE = Math.sqrt(TEX_SCALE);
+
+const NO_BUMP_KEYS = new Set<PBRMaterialKey>([
+  'concreteSidewalk',
+  'stuccoWhite',
+  'stuccoWarm',
+  'roofMetal',
+]);
 
 const baseCanvasCache = new Map<PBRMaterialKey, BaseCanvasSet>();
 const textureSetCache = new Map<string, PBRTextureSet>();
@@ -135,8 +141,9 @@ function periodicFbm2D(
   let maxAmp = 0;
   let px = basePeriodX;
   let py = basePeriodY;
+  const maxOctaves = Math.min(octaves, 2);
 
-  for (let i = 0; i < octaves; i++) {
+  for (let i = 0; i < maxOctaves; i++) {
     sum += periodicNoise2D(u, v, px, py, seed + i * 1013) * amp;
     maxAmp += amp;
     amp *= persistence;
@@ -160,8 +167,9 @@ function periodicRidgeFbm2D(
   let maxAmp = 0;
   let px = basePeriodX;
   let py = basePeriodY;
+  const maxOctaves = Math.min(octaves, 2);
 
-  for (let i = 0; i < octaves; i++) {
+  for (let i = 0; i < maxOctaves; i++) {
     const n = periodicNoise2D(u, v, px, py, seed + i * 1973);
     const r = 1 - Math.abs(n * 2 - 1);
     sum += r * r * amp;
@@ -184,40 +192,38 @@ function makeCanvas(size = TEX_SIZE): HTMLCanvasElement {
   return canvas;
 }
 
-function createBuffers(size = TEX_SIZE) {
+function createBuffers(size = TEX_SIZE, withBump = true) {
   const colorCanvas = makeCanvas(size);
-  const bumpCanvas = makeCanvas(size);
-  const roughnessCanvas = makeCanvas(size);
-
   const colorCtx = colorCanvas.getContext('2d')!;
-  const bumpCtx = bumpCanvas.getContext('2d')!;
-  const roughCtx = roughnessCanvas.getContext('2d')!;
-
   const colorImg = colorCtx.createImageData(size, size);
-  const bumpImg = bumpCtx.createImageData(size, size);
-  const roughImg = roughCtx.createImageData(size, size);
+
+  let bumpCanvas: HTMLCanvasElement | undefined;
+  let bumpCtx: CanvasRenderingContext2D | undefined;
+  let bumpImg: ImageData | undefined;
+  if (withBump) {
+    bumpCanvas = makeCanvas(size);
+    bumpCtx = bumpCanvas.getContext('2d')!;
+    bumpImg = bumpCtx.createImageData(size, size);
+  }
 
   return {
     colorCanvas,
     bumpCanvas,
-    roughnessCanvas,
     colorCtx,
     bumpCtx,
-    roughCtx,
     colorImg,
     bumpImg,
-    roughImg,
   };
 }
 
 function commitBuffers(b: ReturnType<typeof createBuffers>): BaseCanvasSet {
   b.colorCtx.putImageData(b.colorImg, 0, 0);
-  b.bumpCtx.putImageData(b.bumpImg, 0, 0);
-  b.roughCtx.putImageData(b.roughImg, 0, 0);
+  if (b.bumpCtx && b.bumpImg) {
+    b.bumpCtx.putImageData(b.bumpImg, 0, 0);
+  }
   return {
     colorCanvas: b.colorCanvas,
     bumpCanvas: b.bumpCanvas,
-    roughnessCanvas: b.roughnessCanvas,
   };
 }
 
@@ -275,10 +281,9 @@ interface BrickStyle {
 }
 
 function buildBrick(seed: number, style: BrickStyle): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   const { cols, rows, mortarX, mortarY, mortarColor, palette, pitting, efflorescence } = style;
 
@@ -298,7 +303,7 @@ function buildBrick(seed: number, style: BrickStyle): BaseCanvasSet {
       const localX = colF - col;
 
       // Subtle organic mortar edge wobble
-      const edgeNoise = (periodicFbm2D(u, v, 32, 32, 2, seed + 17) - 0.5) * 0.022;
+      const edgeNoise = (periodicFbm2D(u, v, 24, 24, 2, seed + 17) - 0.5) * 0.022;
       const dx = Math.min(localX, 1 - localX) - edgeNoise * 0.6;
       const dy = Math.min(localY, 1 - localY) - edgeNoise;
 
@@ -309,13 +314,13 @@ function buildBrick(seed: number, style: BrickStyle): BaseCanvasSet {
       const brickHash2 = hash2D(col, row, seed + 709);
       const brickHash3 = hash2D(col, row, seed + 997);
 
-      const grain = periodicFbm2D(u, v, 64, 64, 3, seed + 41);
+      const grain = periodicFbm2D(u, v, 32, 32, 2, seed + 41);
       const fineSpeck = hash2D(x, y, seed + 53);
-      const broadPatina = periodicFbm2D(u, v, 4, 4, 3, seed + 83);
+      const broadPatina = periodicFbm2D(u, v, 4, 4, 2, seed + 83);
 
       // Compute brick face mask with slight chamfered bevel
-      const maskX = clamp((dx - halfMX) / 0.018, 0, 1);
-      const maskY = clamp((dy - halfMY) / 0.045, 0, 1);
+      const maskX = clamp((dx - halfMX) / 0.022, 0, 1);
+      const maskY = clamp((dy - halfMY) / 0.052, 0, 1);
       const faceMask = smoothstep(Math.min(maskX, maskY));
 
       // Mortar base
@@ -328,7 +333,6 @@ function buildBrick(seed: number, style: BrickStyle): BaseCanvasSet {
       if (faceMask <= 0.001) {
         setRgb(cData, idx, mr, mg, mb);
         setGray(hData, idx, mHeight);
-        setGray(rData, idx, style.roughMortar + (fineSpeck - 0.5) * 14);
         continue;
       }
 
@@ -354,7 +358,7 @@ function buildBrick(seed: number, style: BrickStyle): BaseCanvasSet {
 
       // Subtle mineral efflorescence dust patches
       if (efflorescence > 0) {
-        const eff = periodicFbm2D(u, v, 8, 8, 3, seed + 223);
+        const eff = periodicFbm2D(u, v, 8, 8, 2, seed + 223);
         const effMask = clamp((eff - 0.68) * 3.8, 0, 1) * efflorescence;
         br = lerp(br, 214, effMask * 0.25);
         bg = lerp(bg, 206, effMask * 0.24);
@@ -362,7 +366,7 @@ function buildBrick(seed: number, style: BrickStyle): BaseCanvasSet {
       }
 
       // Realistic brick surface pitting
-      const pitField = periodicNoise2D(u, v, 96, 96, seed + 449);
+      const pitField = periodicNoise2D(u, v, 64, 64, seed + 449);
       let pitDrop = 0;
       if (pitField < pitting) {
         const pStrength = 1 - pitField / pitting;
@@ -387,15 +391,9 @@ function buildBrick(seed: number, style: BrickStyle): BaseCanvasSet {
       const gg = lerp(mg, bg, faceMask);
       const bbOut = lerp(mb, bb, faceMask);
       const hh = lerp(mHeight, bHeight, faceMask);
-      const rough = lerp(
-        style.roughMortar,
-        style.roughBrick + (grain - 0.5) * 20 + pitDrop * 0.45,
-        faceMask
-      );
 
       setRgb(cData, idx, rr, gg, bbOut);
       setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
@@ -413,12 +411,10 @@ function buildStucco(
   swirlCount: number,
   swirlStrength: number,
   sandStrength: number,
-  roughBase: number
+  _roughBase: number
 ): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, false);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
 
   for (let y = 0; y < TEX_SIZE; y++) {
     const v = y / TEX_SIZE;
@@ -426,12 +422,12 @@ function buildStucco(
       const u = x / TEX_SIZE;
       const idx = (y * TEX_SIZE + x) * 4;
 
-      const macro = periodicFbm2D(u, v, 3, 3, 3, seed + 11) - 0.5;
-      const mid = periodicFbm2D(u, v, 10, 10, 3, seed + 37) - 0.5;
+      const macro = periodicFbm2D(u, v, 3, 3, 2, seed + 11) - 0.5;
+      const mid = periodicFbm2D(u, v, 8, 8, 2, seed + 37) - 0.5;
       const warpX = periodicFbm2D(u, v, 6, 6, 2, seed + 71) * 0.08;
       const warpY = periodicFbm2D(u, v, 6, 6, 2, seed + 97) * 0.08;
-      const trowel = periodicFbm2D(u + warpX, v + warpY, 16, 16, 3, seed + 131) - 0.5;
-      const sand = periodicNoise2D(u, v, 128, 128, seed + 163) - 0.5;
+      const trowel = periodicFbm2D(u + warpX, v + warpY, 16, 16, 2, seed + 131) - 0.5;
+      const sand = periodicNoise2D(u, v, 64, 64, seed + 163) - 0.5;
       const speck = hash2D(x, y, seed + 211) - 0.5;
 
       const tone = macro * tintRange + mid * tintRange * 0.55 + trowel * swirlStrength;
@@ -441,12 +437,7 @@ function buildStucco(
       const g = baseRgb[1] + tone * 0.96 + grain * 0.96;
       const bl = baseRgb[2] + tone * 0.88 + grain * 0.92;
 
-      const h = 132 + trowel * 72 + mid * 28 + sand * 46 + speck * 22;
-      const rough = roughBase + mid * 18 - trowel * 14 + sand * 20;
-
       setRgb(cData, idx, r, g, bl);
-      setGray(hData, idx, h);
-      setGray(rData, idx, rough);
     }
   }
 
@@ -455,19 +446,18 @@ function buildStucco(
   // Layer delicate seamless troweled plaster swirl arcs
   const rng = createRng(seed + 555);
   const cCtx = set.colorCanvas.getContext('2d')!;
-  const hCtx = set.bumpCanvas.getContext('2d')!;
 
-  for (let i = 0; i < swirlCount; i++) {
+  const count = Math.max(8, Math.round(swirlCount * 0.7));
+  for (let i = 0; i < count; i++) {
     const cx = rng() * TEX_SIZE;
     const cy = rng() * TEX_SIZE;
     const radius = (28 + rng() * 68) * TEX_SCALE;
     const startA = rng() * Math.PI * 2;
     const sweep = 0.8 + rng() * 1.4;
-    const lw = Math.max(1.2, (3 + rng() * 8) * TEX_SCALE);
+    const lw = Math.max(1.0, (3 + rng() * 8) * TEX_SCALE);
     const light = rng() > 0.45;
 
-    const cCol = light ? 'rgba(255,250,242,0.055)' : 'rgba(92,76,58,0.045)';
-    const hCol = light ? 'rgba(220,220,220,0.12)' : 'rgba(70,70,70,0.10)';
+    const cCol = light ? 'rgba(255,250,242,0.06)' : 'rgba(92,76,58,0.05)';
 
     drawWrapped(
       cCtx,
@@ -483,21 +473,6 @@ function buildStucco(
       cx,
       cy
     );
-
-    drawWrapped(
-      hCtx,
-      (ox, oy) => {
-        hCtx.beginPath();
-        hCtx.arc(cx + ox, cy + oy, radius, startA, startA + sweep);
-        hCtx.strokeStyle = hCol;
-        hCtx.lineWidth = lw;
-        hCtx.lineCap = 'round';
-        hCtx.stroke();
-      },
-      radius + lw,
-      cx,
-      cy
-    );
   }
 
   return set;
@@ -508,10 +483,9 @@ function buildStucco(
 // ---------------------------------------------------------------------------
 
 function buildLimestoneAshlar(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   const cols = 4;
   const rows = 8;
@@ -542,21 +516,21 @@ function buildLimestoneAshlar(seed: number): BaseCanvasSet {
       const h1 = hash2D(col, row, seed + 13);
       const h2 = hash2D(col, row, seed + 47);
 
-      const chipNoise = (periodicFbm2D(u, v, 32, 32, 2, seed + 89) - 0.5) * 0.012;
+      const chipNoise = (periodicFbm2D(u, v, 24, 24, 2, seed + 89) - 0.5) * 0.012;
       const distX = Math.min(localX, 1 - localX) - chipNoise * 0.5;
       const distY = Math.min(localY, 1 - localY) - chipNoise;
 
       // Crisp chamfered joint profile
-      const bevelX = clamp((distX - 0.012) / 0.026, 0, 1);
-      const bevelY = clamp((distY - 0.024) / 0.052, 0, 1);
+      const bevelX = clamp((distX - 0.012) / 0.028, 0, 1);
+      const bevelY = clamp((distY - 0.024) / 0.056, 0, 1);
       const bevel = Math.min(bevelX, bevelY);
-      const jointMask = clamp((Math.min(distX - 0.011, (distY - 0.022) * 0.5)) * 120, 0, 1);
+      const jointMask = clamp((Math.min(distX - 0.011, (distY - 0.022) * 0.5)) * 110, 0, 1);
 
       // Sedimentary / fossil mineral marbling
-      const warp = periodicFbm2D(u, v, 6, 6, 3, seed + 127) * 0.14;
-      const strata = periodicFbm2D(u + h1 * 0.37, v + warp + h2 * 0.21, 6, 20, 4, seed + 193);
-      const fine = periodicNoise2D(u, v, 128, 128, seed + 251) - 0.5;
-      const fossil = periodicRidgeFbm2D(u + warp * 0.6, v + h1 * 0.5, 10, 12, 3, seed + 307);
+      const warp = periodicFbm2D(u, v, 6, 6, 2, seed + 127) * 0.14;
+      const strata = periodicFbm2D(u + h1 * 0.37, v + warp + h2 * 0.21, 6, 20, 3, seed + 193);
+      const fine = periodicNoise2D(u, v, 64, 64, seed + 251) - 0.5;
+      const fossil = periodicRidgeFbm2D(u + warp * 0.6, v + h1 * 0.5, 10, 12, 2, seed + 307);
 
       const pIdx = Math.floor(h1 * palette.length) % palette.length;
       const base = palette[pIdx];
@@ -568,7 +542,7 @@ function buildLimestoneAshlar(seed: number): BaseCanvasSet {
       let sb = base[2] + shift * 0.9 + veinDelta * 0.88 + fine * 9;
 
       // Tiny limestone pores
-      const pore = periodicNoise2D(u, v, 128, 128, seed + 401);
+      const pore = periodicNoise2D(u, v, 64, 64, seed + 401);
       let poreDrop = 0;
       if (pore < 0.09) {
         poreDrop = (1 - pore / 0.09) * 34;
@@ -599,11 +573,9 @@ function buildLimestoneAshlar(seed: number): BaseCanvasSet {
 
       const stoneHeight = 148 + bevel * 68 + (strata - 0.5) * 16 + fine * 10 - poreDrop + (h2 - 0.5) * 12;
       const hh = lerp(38 + fine * 16, stoneHeight, jointMask);
-      const rough = lerp(228, 168 + (strata - 0.5) * 24 + poreDrop * 0.8, jointMask);
 
       setRgb(cData, idx, rr, gg, bb);
       setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
@@ -615,10 +587,9 @@ function buildLimestoneAshlar(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildWoodCedar(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   const planks = 8;
   const palette: [number, number, number][] = [
@@ -681,20 +652,20 @@ function buildWoodCedar(seed: number): BaseCanvasSet {
 
       // Organic flowing wood grain rings + fine fibers
       const uShift = u + pHash * 0.73;
-      const warp = periodicFbm2D(uShift, v + pHash2 * 0.4, 3, 12, 3, seed + 109 + plank * 17);
+      const warp = periodicFbm2D(uShift, v + pHash2 * 0.4, 3, 12, 2, seed + 109 + plank * 17);
       const ringCoord = (lv + grainDeflect + warp * 0.55) * (9 + pHash2 * 7);
       const ring = Math.sin(ringCoord * Math.PI * 2) * 0.5 + 0.5;
       const ringSharp = Math.pow(ring, 1.5);
 
-      const fineFiber = periodicFbm2D(uShift, v, 8, 96, 2, seed + 233 + plank * 31) - 0.5;
-      const checkNoise = periodicNoise2D(uShift, v, 16, 128, seed + 409) - 0.5;
+      const fineFiber = periodicFbm2D(uShift, v, 8, 64, 2, seed + 233 + plank * 31) - 0.5;
+      const checkNoise = periodicNoise2D(uShift, v, 16, 64, seed + 409) - 0.5;
 
       // Horizontal bevel / lap seam shadow
-      const seamTop = clamp(lv / 0.055, 0, 1);
-      const seamBot = clamp((1 - lv) / 0.045, 0, 1);
+      const seamTop = clamp(lv / 0.06, 0, 1);
+      const seamBot = clamp((1 - lv) / 0.05, 0, 1);
       const groove = Math.min(seamTop, seamBot);
-      const isSeamGap = lv < 0.025 || lv > 0.985;
-      const lapHighlight = lv >= 0.025 && lv < 0.07 ? lerp(0.14, 0, (lv - 0.025) / 0.045) : 0;
+      const isSeamGap = lv < 0.03 || lv > 0.98;
+      const lapHighlight = lv >= 0.03 && lv < 0.075 ? lerp(0.14, 0, (lv - 0.03) / 0.045) : 0;
 
       const valueShift = (pHash2 - 0.5) * 18;
       let r = base[0] + valueShift + (ringSharp - 0.5) * -30 + fineFiber * 24;
@@ -716,11 +687,9 @@ function buildWoodCedar(seed: number): BaseCanvasSet {
       const plankSlope = lerp(196, 152, lv); // subtle clapboard tilt
       const grainBump = (ringSharp - 0.5) * -22 + fineFiber * 28 + checkNoise * 12;
       const h = isSeamGap ? 26 : plankSlope * lerp(0.65, 1.0, smoothstep(groove)) + grainBump - knotDark * 28;
-      const rough = isSeamGap ? 235 : 158 + ringSharp * 26 + fineFiber * 18 - lapHighlight * 40;
 
       setRgb(cData, idx, r, g, bl);
       setGray(hData, idx, h);
-      setGray(rData, idx, rough);
     }
   }
 
@@ -732,10 +701,9 @@ function buildWoodCedar(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildRoofShingles(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   const courses = 8;
   const tabs = 6;
@@ -770,12 +738,12 @@ function buildRoofShingles(seed: number): BaseCanvasSet {
 
       // Laminated double-layer raised tab strip
       const isDoubleLayer = h2 > 0.42;
-      const tabGap = Math.min(lu, 1 - lu) < 0.022;
+      const tabGap = Math.min(lu, 1 - lu) < 0.025;
 
       // Asphalt mineral granule texture
       const granule = (hash2D(x, y, seed + 311) - 0.5) * 26;
-      const speckle = periodicNoise2D(u, v, 128, 128, seed + 199) - 0.5;
-      const weather = periodicFbm2D(u, v, 4, 8, 3, seed + 149) - 0.5;
+      const speckle = periodicNoise2D(u, v, 64, 64, seed + 199) - 0.5;
+      const weather = periodicFbm2D(u, v, 4, 8, 2, seed + 149) - 0.5;
 
       // Shadow underlap beneath each course edge
       const shadowBand = smoothstep(clamp(lv / 0.22, 0, 1));
@@ -799,11 +767,8 @@ function buildRoofShingles(seed: number): BaseCanvasSet {
       if (lv < 0.06) hh = 28 + granule * 0.3;
       if (tabGap) hh *= 0.4;
 
-      const rough = 186 + speckle * 26 + granule * 0.65 - (isDoubleLayer ? 8 : 0);
-
       setRgb(cData, idx, r, g, bl);
       setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
@@ -815,10 +780,9 @@ function buildRoofShingles(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildRoofTerracotta(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   const barrels = 10;
   const courses = 6;
@@ -861,9 +825,9 @@ function buildRoofTerracotta(seed: number): BaseCanvasSet {
       const courseAO = lerp(0.35, 1.0, lapShadow);
 
       // Clay dust & subtle lichen aging near lower laps
-      const clayGrain = (periodicFbm2D(u, v, 32, 32, 3, seed + 149) - 0.5) * 22;
+      const clayGrain = (periodicFbm2D(u, v, 24, 24, 2, seed + 149) - 0.5) * 22;
       const fine = (hash2D(x, y, seed + 271) - 0.5) * 10;
-      const patina = periodicFbm2D(u, v, 8, 8, 3, seed + 353);
+      const patina = periodicFbm2D(u, v, 8, 8, 2, seed + 353);
       const ageDark = (lv < 0.25 ? (1 - lv / 0.25) : 0) * clamp((patina - 0.45) * 1.8, 0, 1) * 0.28;
 
       const valueShift = (h2 - 0.5) * 26;
@@ -884,11 +848,9 @@ function buildRoofTerracotta(seed: number): BaseCanvasSet {
       // Sculpted vertical cylindrical bump + horizontal course step
       const slope = lerp(0.76, 1.0, lv);
       const hh = (26 + arch * 214) * slope * lerp(0.45, 1.0, lapShadow) + clayGrain * 0.45;
-      const rough = 148 + (1 - arch) * 36 + ageDark * 75 + clayGrain * 0.8;
 
       setRgb(cData, idx, r, g, bl);
       setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
@@ -900,10 +862,9 @@ function buildRoofTerracotta(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildRoofThatch(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   // Base warm shadowed thatch bed with subtle bundle bands
   for (let y = 0; y < TEX_SIZE; y++) {
@@ -912,28 +873,25 @@ function buildRoofThatch(seed: number): BaseCanvasSet {
       const u = x / TEX_SIZE;
       const idx = (y * TEX_SIZE + x) * 4;
 
-      const wave = periodicFbm2D(u, v, 8, 6, 3, seed + 17) * 0.08;
+      const wave = periodicFbm2D(u, v, 8, 6, 2, seed + 17) * 0.08;
       const bundleV = modFloat((v + wave) * 6, 1);
       const bundleShade = lerp(0.62, 1.05, Math.pow(bundleV, 0.55));
-      const fiber = periodicFbm2D(u, v, 64, 8, 3, seed + 97);
+      const fiber = periodicFbm2D(u, v, 48, 8, 2, seed + 97);
       const micro = hash2D(x, y, seed + 173) - 0.5;
 
       const r = (128 + fiber * 46 + micro * 16) * bundleShade;
       const g = (94 + fiber * 36 + micro * 13) * bundleShade;
       const bl = (50 + fiber * 20 + micro * 9) * bundleShade;
       const hh = (65 + fiber * 95) * bundleShade + micro * 18;
-      const rough = 216 + (1 - fiber) * 28;
 
       setRgb(cData, idx, r, g, bl);
       setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
   const set = commitBuffers(b);
   const cCtx = set.colorCanvas.getContext('2d')!;
-  const hCtx = set.bumpCanvas.getContext('2d')!;
-  const rCtx = set.roughnessCanvas.getContext('2d')!;
+  const hCtx = set.bumpCanvas!.getContext('2d')!;
   const rng = createRng(seed + 421);
 
   const strandPalette = [
@@ -966,7 +924,6 @@ function buildRoofThatch(seed: number): BaseCanvasSet {
       const cg = clampByte(col[1] * bright);
       const cb = clampByte(col[2] * bright);
       const hVal = clampByte(95 + bright * 125);
-      const rVal = clampByte(205 + rng() * 38);
 
       const ex = sx + sway;
       const ey = sy + len;
@@ -1005,23 +962,6 @@ function buildRoofThatch(seed: number): BaseCanvasSet {
         sx,
         modFloat(sy, TEX_SIZE)
       );
-
-      if (i % 2 === 0) {
-        drawWrapped(
-          rCtx,
-          (ox, oy) => {
-            rCtx.beginPath();
-            rCtx.moveTo(sx + ox, sy + oy);
-            rCtx.quadraticCurveTo(cxp + ox, cyp + oy, ex + ox, ey + oy);
-            rCtx.strokeStyle = `rgba(${rVal},${rVal},${rVal},0.55)`;
-            rCtx.lineWidth = width;
-            rCtx.stroke();
-          },
-          margin,
-          sx,
-          modFloat(sy, TEX_SIZE)
-        );
-      }
     }
   }
 
@@ -1033,10 +973,8 @@ function buildRoofThatch(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildRoofMetal(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, false);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
 
   const panels = 6;
 
@@ -1054,8 +992,8 @@ function buildRoofMetal(seed: number): BaseCanvasSet {
       const panelTint = (pHash - 0.5) * 9;
 
       // Crisp fine vertical brushed metal grain
-      const brushed = periodicFbm2D(u, v, 128, 8, 2, seed + 47) - 0.5;
-      const microBrush = periodicNoise2D(u, v, 256, 16, seed + 79) - 0.5;
+      const brushed = periodicFbm2D(u, v, 64, 8, 2, seed + 47) - 0.5;
+      const microBrush = periodicNoise2D(u, v, 64, 16, seed + 79) - 0.5;
       // Subtle architectural oil-canning wave across each flat pan
       const oilCan = Math.sin(lu * Math.PI * 2) * (periodicFbm2D(u, v, 4, 4, 2, seed + 113) - 0.5) * 10;
 
@@ -1064,52 +1002,41 @@ function buildRoofMetal(seed: number): BaseCanvasSet {
       let g = 99 + panelTint + brushed * 12 + microBrush * 8 + oilCan;
       let bl = 108 + panelTint + brushed * 13 + microBrush * 8 + oilCan;
 
-      let hh = 108 + oilCan * 1.4 + brushed * 10;
-      let rough = 94 + brushed * 22 + microBrush * 14 + (pHash - 0.5) * 10;
-
       // Standing seam vertical rib profile around lu near 0 / 1
       const distEdge = Math.min(lu, 1 - lu);
-      if (distEdge < 0.088) {
-        if (distEdge < 0.022) {
+      if (distEdge < 0.095) {
+        if (distEdge < 0.024) {
           // Flat top cap of standing seam
-          hh = 242 + brushed * 6;
           r += 24;
           g += 25;
           bl += 27;
-          rough = 82 + brushed * 14;
-        } else if (distEdge < 0.055) {
+        } else if (distEdge < 0.058) {
           // Steep angled rib flanks (light catch on left, shadow on right)
-          const t = (distEdge - 0.022) / 0.033;
-          hh = lerp(240, 108, smoothstep(t));
+          const t = (distEdge - 0.024) / 0.034;
           const lit = lu < 0.5 ? 16 : -28;
           r += lit * (1 - t * 0.45);
           g += lit * (1 - t * 0.45);
           bl += lit * (1 - t * 0.42);
-          rough = 106;
         } else {
           // Soft ambient occlusion crease right beside the rib base
-          const t = (distEdge - 0.055) / 0.033;
+          const t = (distEdge - 0.058) / 0.037;
           const ao = lerp(0.76, 1.0, smoothstep(t));
           r *= ao;
           g *= ao;
           bl *= ao;
-          rough = lerp(128, rough, t);
         }
       }
 
       // Subtle stiffening rib lines in panel center (very delicate)
       const midDist = Math.abs(lu - 0.5);
-      if (midDist < 0.015) {
-        const st = 1 - midDist / 0.015;
-        hh += st * 14;
+      if (midDist < 0.018) {
+        const st = 1 - midDist / 0.018;
         r += st * 5;
         g += st * 5;
         bl += st * 6;
       }
 
       setRgb(cData, idx, r, g, bl);
-      setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
@@ -1121,10 +1048,8 @@ function buildRoofMetal(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildConcreteSidewalk(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, false);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
 
   const slabs = 2;
 
@@ -1145,44 +1070,36 @@ function buildConcreteSidewalk(seed: number): BaseCanvasSet {
       const sHash = hash2D(su, sv, seed + 17);
       const slabTone = (sHash - 0.5) * 12;
 
-      const clouds = (periodicFbm2D(u, v, 5, 5, 4, seed + 43) - 0.5) * 20;
-      const broom = (periodicFbm2D(u, v, 16, 128, 2, seed + 89) - 0.5) * 9;
+      const clouds = (periodicFbm2D(u, v, 5, 5, 3, seed + 43) - 0.5) * 20;
+      const broom = (periodicFbm2D(u, v, 16, 64, 2, seed + 89) - 0.5) * 9;
       const aggregate = (hash2D(x, y, seed + 137) - 0.5) * 18;
-      const stoneSpeck = periodicNoise2D(u, v, 128, 128, seed + 227);
+      const stoneSpeck = periodicNoise2D(u, v, 64, 64, seed + 227);
       const speckShade = stoneSpeck > 0.88 ? 16 : stoneSpeck < 0.1 ? -18 : 0;
 
       // Expansion joint distance
-      const edgeNoise = (periodicNoise2D(u, v, 64, 64, seed + 307) - 0.5) * 0.004;
+      const edgeNoise = (periodicNoise2D(u, v, 32, 32, seed + 307) - 0.5) * 0.004;
       const dEdge = Math.min(lu, 1 - lu, lv, 1 - lv) + edgeNoise;
 
       let r = 186 + slabTone + clouds + broom + aggregate + speckShade;
       let g = 184 + slabTone + clouds + broom + aggregate + speckShade;
       let bl = 178 + slabTone + clouds * 0.94 + broom + aggregate + speckShade;
 
-      let hh = 182 + broom * 1.4 + aggregate * 0.9 + (clouds * 0.4);
-      let rough = 198 + clouds * 0.7 + aggregate * 0.8;
-
-      if (dEdge < 0.022) {
-        const jT = clamp(dEdge / 0.022, 0, 1);
-        const darkAO = dEdge < 0.008 ? 0.56 : lerp(0.68, 1.0, smoothstep(jT));
+      if (dEdge < 0.025) {
+        const jT = clamp(dEdge / 0.025, 0, 1);
+        const darkAO = dEdge < 0.01 ? 0.56 : lerp(0.68, 1.0, smoothstep(jT));
         // Slight dusty grit inside expansion joint
         r = r * darkAO - (1 - jT) * 12;
         g = g * darkAO - (1 - jT) * 11;
         bl = bl * darkAO - (1 - jT) * 14;
-        hh = dEdge < 0.008 ? 32 : lerp(58, hh, smoothstep(jT));
-        rough = lerp(236, rough, jT);
-      } else if (dEdge < 0.05) {
+      } else if (dEdge < 0.055) {
         // Slightly lighter troweled border frame on each poured slab
-        const frame = 1 - (dEdge - 0.022) / 0.028;
+        const frame = 1 - (dEdge - 0.025) / 0.03;
         r += frame * 7;
         g += frame * 7;
         bl += frame * 6;
-        rough -= frame * 12;
       }
 
       setRgb(cData, idx, r, g, bl);
-      setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
@@ -1194,10 +1111,9 @@ function buildConcreteSidewalk(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildAsphaltRoad(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   for (let y = 0; y < TEX_SIZE; y++) {
     const v = y / TEX_SIZE;
@@ -1205,13 +1121,13 @@ function buildAsphaltRoad(seed: number): BaseCanvasSet {
       const u = x / TEX_SIZE;
       const idx = (y * TEX_SIZE + x) * 4;
 
-      const patina = (periodicFbm2D(u, v, 4, 4, 4, seed + 17) - 0.5) * 16;
+      const patina = (periodicFbm2D(u, v, 4, 4, 3, seed + 17) - 0.5) * 16;
       const wearBand = Math.sin(u * Math.PI * 4) * 0.5 + 0.5;
       const trackDark = wearBand * 6;
 
       // Dense mineral aggregate speckles (basalt, grey granite, quartz flecks)
       const agg1 = hash2D(x, y, seed + 41);
-      const agg2 = periodicNoise2D(u, v, 128, 128, seed + 73);
+      const agg2 = periodicNoise2D(u, v, 64, 64, seed + 73);
       let aggColor = (agg1 - 0.5) * 26 + (agg2 - 0.5) * 18;
       if (agg1 > 0.94) aggColor += 34; // tiny bright quartz fleck
       if (agg1 < 0.08) aggColor -= 16; // dark bitumen pocket
@@ -1221,17 +1137,15 @@ function buildAsphaltRoad(seed: number): BaseCanvasSet {
       const bl = 60 + patina - trackDark + aggColor * 1.03;
 
       const hh = 122 + (agg1 - 0.5) * 76 + (agg2 - 0.5) * 48 + patina * 0.6;
-      const rough = clamp(208 - wearBand * 26 + (agg1 - 0.5) * 34 + patina * 0.8, 145, 246);
 
       setRgb(cData, idx, r, g, bl);
       setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
   const set = commitBuffers(b);
   const cCtx = set.colorCanvas.getContext('2d')!;
-  const hCtx = set.bumpCanvas.getContext('2d')!;
+  const hCtx = set.bumpCanvas!.getContext('2d')!;
   const rng = createRng(seed + 777);
 
   // Sparse hairline weathered asphalt micro-cracks (seamless wrap)
@@ -1239,12 +1153,12 @@ function buildAsphaltRoad(seed: number): BaseCanvasSet {
     let px = rng() * TEX_SIZE;
     let py = rng() * TEX_SIZE;
     let angle = rng() * Math.PI * 2;
-    const steps = 22 + Math.floor(rng() * 18);
+    const steps = 16 + Math.floor(rng() * 14);
 
     cCtx.strokeStyle = 'rgba(22,24,27,0.45)';
-    cCtx.lineWidth = Math.max(0.7, (1.0 + rng() * 0.7) * TEX_SCALE);
+    cCtx.lineWidth = Math.max(0.65, (1.0 + rng() * 0.7) * TEX_SCALE);
     hCtx.strokeStyle = 'rgba(28,28,28,0.65)';
-    hCtx.lineWidth = Math.max(0.85, 1.3 * TEX_SCALE);
+    hCtx.lineWidth = Math.max(0.8, 1.3 * TEX_SCALE);
 
     for (let s = 0; s < steps; s++) {
       const len = (8 + rng() * 12) * TEX_SCALE;
@@ -1290,10 +1204,9 @@ function buildAsphaltRoad(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildPlazaCobble(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   const rows = 8;
   const palette: [number, number, number][] = [
@@ -1330,7 +1243,7 @@ function buildPlazaCobble(seed: number): BaseCanvasSet {
       // Rounded pillowed cobblestone distance field
       const px = Math.abs(lu - 0.5) * 2; // 0 center .. 1 edge
       const py = Math.abs(lv - 0.5) * 2;
-      const edgeWobble = (periodicFbm2D(u, v, 32, 32, 2, seed + 163) - 0.5) * 0.04;
+      const edgeWobble = (periodicFbm2D(u, v, 24, 24, 2, seed + 163) - 0.5) * 0.04;
 
       const cornerR = 0.22;
       const qx = Math.max(px - (1 - cornerR) + edgeWobble, 0);
@@ -1350,8 +1263,8 @@ function buildPlazaCobble(seed: number): BaseCanvasSet {
 
       // Stone paver surface
       const base = palette[Math.floor(h1 * palette.length) % palette.length];
-      const stoneGrain = (periodicFbm2D(u, v, 24, 24, 3, seed + 307) - 0.5) * 22;
-      const marble = (periodicFbm2D(u + h1 * 0.3, v + h2 * 0.3, 12, 12, 3, seed + 409) - 0.5) * 16;
+      const stoneGrain = (periodicFbm2D(u, v, 24, 24, 2, seed + 307) - 0.5) * 22;
+      const marble = (periodicFbm2D(u + h1 * 0.3, v + h2 * 0.3, 12, 12, 2, seed + 409) - 0.5) * 16;
       const fine = (hash2D(x, y, seed + 503) - 0.5) * 12;
       const vShift = (h2 - 0.5) * 20;
 
@@ -1367,11 +1280,9 @@ function buildPlazaCobble(seed: number): BaseCanvasSet {
       const heightBias = (h2 - 0.5) * 18;
       const stoneH = 140 + pillow * 82 + heightBias + stoneGrain * 0.5 + fine * 0.4;
       const hh = lerp(34 + gNoise * 0.6, stoneH, groutMask);
-      const rough = lerp(236, 162 + (1 - pillow) * 32 + stoneGrain * 0.9, groutMask);
 
       setRgb(cData, idx, rr, ggOut, bb);
       setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
@@ -1383,10 +1294,9 @@ function buildPlazaCobble(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildGrassLawn(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   // Under-turf soil/moss mottled base
   for (let y = 0; y < TEX_SIZE; y++) {
@@ -1395,9 +1305,9 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
       const u = x / TEX_SIZE;
       const idx = (y * TEX_SIZE + x) * 4;
 
-      const meadow = periodicFbm2D(u, v, 3, 3, 4, seed + 17);
-      const moss = periodicFbm2D(u, v, 9, 9, 3, seed + 53);
-      const turf = periodicFbm2D(u, v, 32, 32, 2, seed + 97);
+      const meadow = periodicFbm2D(u, v, 3, 3, 3, seed + 17);
+      const moss = periodicFbm2D(u, v, 9, 9, 2, seed + 53);
+      const turf = periodicFbm2D(u, v, 24, 24, 2, seed + 97);
       const micro = (hash2D(x, y, seed + 151) - 0.5) * 16;
 
       // Subtle sunlit olive/emerald/moss patches
@@ -1406,18 +1316,15 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
       const bl = 30 + meadow * 16 + (moss - 0.5) * 10 + turf * 10 + micro * 0.4;
 
       const hh = 56 + turf * 56 + micro * 0.8;
-      const rough = 218 + (1 - turf) * 24;
 
       setRgb(cData, idx, r, g, bl);
       setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
   const set = commitBuffers(b);
   const cCtx = set.colorCanvas.getContext('2d')!;
-  const hCtx = set.bumpCanvas.getContext('2d')!;
-  const rCtx = set.roughnessCanvas.getContext('2d')!;
+  const hCtx = set.bumpCanvas!.getContext('2d')!;
   const rng = createRng(seed + 911);
 
   const bladeColors = [
@@ -1430,12 +1337,12 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
     [76, 118, 46],
   ];
 
-  // Thousands of fine seamless grass-blade strokes for genuine tactile turf
-  const bladeCount = Math.round(5200 * TEX_SCALE);
+  // Crisp seamless grass-blade strokes scaled cleanly for 128px
+  const bladeCount = Math.round(4200 * TEX_SCALE);
   for (let i = 0; i < bladeCount; i++) {
     const bx = rng() * TEX_SIZE;
     const by = rng() * TEX_SIZE;
-    const len = (7 + rng() * 14) * TEX_SCALE;
+    const len = Math.max(2.2, (7 + rng() * 14) * TEX_SCALE);
     const angle = -Math.PI / 2 + (rng() - 0.5) * 1.9;
     const bend = (rng() - 0.5) * 7 * TEX_SCALE;
 
@@ -1450,7 +1357,7 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
     const cr = clampByte(col[0] * lift);
     const cg = clampByte(col[1] * lift);
     const cb = clampByte(col[2] * lift);
-    const width = Math.max(0.85, (0.9 + rng() * 1.35) * TEX_SQRT_SCALE);
+    const width = Math.max(0.75, (0.9 + rng() * 1.35) * TEX_SQRT_SCALE);
     const hVal = clampByte(120 + rng() * 115);
 
     const margin = Math.ceil(24 * TEX_SCALE);
@@ -1460,7 +1367,7 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
         cCtx.beginPath();
         cCtx.moveTo(bx + ox, by + oy);
         cCtx.quadraticCurveTo(cxp + ox, cyp + oy, ex + ox, ey + oy);
-        cCtx.strokeStyle = `rgba(${cr},${cg},${cb},0.82)`;
+        cCtx.strokeStyle = `rgba(${cr},${cg},${cb},0.84)`;
         cCtx.lineWidth = width;
         cCtx.lineCap = 'round';
         cCtx.stroke();
@@ -1477,28 +1384,10 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
           hCtx.beginPath();
           hCtx.moveTo(bx + ox, by + oy);
           hCtx.quadraticCurveTo(cxp + ox, cyp + oy, ex + ox, ey + oy);
-          hCtx.strokeStyle = `rgba(${hVal},${hVal},${hVal},0.72)`;
+          hCtx.strokeStyle = `rgba(${hVal},${hVal},${hVal},0.74)`;
           hCtx.lineWidth = width;
           hCtx.lineCap = 'round';
           hCtx.stroke();
-        },
-        margin,
-        bx,
-        by
-      );
-    }
-
-    if (i % 5 === 0) {
-      const rv = clampByte(178 + rng() * 44);
-      drawWrapped(
-        rCtx,
-        (ox, oy) => {
-          rCtx.beginPath();
-          rCtx.moveTo(bx + ox, by + oy);
-          rCtx.lineTo(ex + ox, ey + oy);
-          rCtx.strokeStyle = `rgba(${rv},${rv},${rv},0.35)`;
-          rCtx.lineWidth = width;
-          rCtx.stroke();
         },
         margin,
         bx,
@@ -1536,10 +1425,9 @@ function buildGrassLawn(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildTreeBark(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   for (let y = 0; y < TEX_SIZE; y++) {
     const v = y / TEX_SIZE;
@@ -1548,12 +1436,12 @@ function buildTreeBark(seed: number): BaseCanvasSet {
       const idx = (y * TEX_SIZE + x) * 4;
 
       // Domain-warped vertical ridge fissures
-      const warpU = (periodicFbm2D(u, v, 4, 8, 3, seed + 17) - 0.5) * 0.14;
+      const warpU = (periodicFbm2D(u, v, 4, 8, 2, seed + 17) - 0.5) * 0.14;
       const warpV = (periodicFbm2D(u, v, 6, 6, 2, seed + 53) - 0.5) * 0.06;
 
-      const ridges = periodicRidgeFbm2D(u + warpU, v + warpV, 14, 4, 4, seed + 97, 0.58);
-      const plateBreak = periodicFbm2D(u + warpU * 0.5, v, 10, 12, 3, seed + 149);
-      const fineGrain = periodicFbm2D(u, v, 48, 24, 3, seed + 223) - 0.5;
+      const ridges = periodicRidgeFbm2D(u + warpU, v + warpV, 14, 4, 3, seed + 97, 0.58);
+      const plateBreak = periodicFbm2D(u + warpU * 0.5, v, 10, 12, 2, seed + 149);
+      const fineGrain = periodicFbm2D(u, v, 32, 16, 2, seed + 223) - 0.5;
       const micro = (hash2D(x, y, seed + 307) - 0.5) * 16;
 
       // Sharp deep bark fissures between raised rough plates
@@ -1572,7 +1460,7 @@ function buildTreeBark(seed: number): BaseCanvasSet {
       let bl = lerp(cb, bb, barkHeight);
 
       // Subtle pale sage-grey lichen patches on raised outer bark ridges
-      const lichen = periodicFbm2D(u, v, 7, 7, 3, seed + 419);
+      const lichen = periodicFbm2D(u, v, 7, 7, 2, seed + 419);
       if (barkHeight > 0.68 && lichen > 0.66) {
         const lMask = clamp((lichen - 0.66) * 3.5, 0, 1) * (barkHeight - 0.68) * 1.8;
         r = lerp(r, 134, lMask * 0.42);
@@ -1581,11 +1469,9 @@ function buildTreeBark(seed: number): BaseCanvasSet {
       }
 
       const hh = 24 + barkHeight * 204 + fineGrain * 34 + micro * 0.6;
-      const rough = lerp(244, 206 + fineGrain * 24, barkHeight);
 
       setRgb(cData, idx, r, g, bl);
       setGray(hData, idx, hh);
-      setGray(rData, idx, rough);
     }
   }
 
@@ -1597,10 +1483,9 @@ function buildTreeBark(seed: number): BaseCanvasSet {
 // ---------------------------------------------------------------------------
 
 function buildLeafFoliage(seed: number): BaseCanvasSet {
-  const b = createBuffers();
+  const b = createBuffers(TEX_SIZE, true);
   const cData = b.colorImg.data;
-  const hData = b.bumpImg.data;
-  const rData = b.roughImg.data;
+  const hData = b.bumpImg!.data;
 
   // Deep shaded canopy interior base
   for (let y = 0; y < TEX_SIZE; y++) {
@@ -1609,17 +1494,15 @@ function buildLeafFoliage(seed: number): BaseCanvasSet {
       const u = x / TEX_SIZE;
       const idx = (y * TEX_SIZE + x) * 4;
 
-      const depth = periodicFbm2D(u, v, 6, 6, 3, seed + 13);
+      const depth = periodicFbm2D(u, v, 6, 6, 2, seed + 13);
       setRgb(cData, idx, 18 + depth * 18, 38 + depth * 28, 16 + depth * 14);
       setGray(hData, idx, 26 + depth * 32);
-      setGray(rData, idx, 232);
     }
   }
 
   const set = commitBuffers(b);
   const cCtx = set.colorCanvas.getContext('2d')!;
-  const hCtx = set.bumpCanvas.getContext('2d')!;
-  const rCtx = set.roughnessCanvas.getContext('2d')!;
+  const hCtx = set.bumpCanvas!.getContext('2d')!;
   const rng = createRng(seed + 613);
 
   const leafShades = [
@@ -1633,13 +1516,13 @@ function buildLeafFoliage(seed: number): BaseCanvasSet {
     [110, 162, 56],
   ];
 
-  // Draw 4 depth passes of overlapping almond-shaped botanical leaves
-  const totalLeaves = Math.round(1450 * TEX_SCALE);
+  // Draw dense overlapping almond-shaped botanical leaves
+  const totalLeaves = Math.round(1800 * TEX_SCALE);
   for (let i = 0; i < totalLeaves; i++) {
     const t = i / totalLeaves; // 0 (deep interior) -> 1 (sunlit outer tips)
     const lx = rng() * TEX_SIZE;
     const ly = rng() * TEX_SIZE;
-    const len = (13 + rng() * 17) * TEX_SQRT_SCALE;
+    const len = (10 + rng() * 12) * TEX_SQRT_SCALE;
     const wid = len * (0.44 + rng() * 0.22);
     const angle = rng() * Math.PI * 2;
 
@@ -1659,7 +1542,6 @@ function buildLeafFoliage(seed: number): BaseCanvasSet {
     const tipB = clampByte(cb + 10);
 
     const hBase = clampByte(55 + t * 170 + (rng() - 0.5) * 20);
-    const rBase = clampByte(lerp(220, 128, t) + (rng() - 0.5) * 20);
 
     const margin = len + 8 * TEX_SCALE;
 
@@ -1719,30 +1601,6 @@ function buildLeafFoliage(seed: number): BaseCanvasSet {
       lx,
       ly
     );
-
-    if (i % 2 === 0) {
-      drawWrapped(
-        rCtx,
-        (ox, oy) => {
-          rCtx.save();
-          rCtx.translate(lx + ox, ly + oy);
-          rCtx.rotate(angle);
-
-          rCtx.beginPath();
-          rCtx.moveTo(-len * 0.45, 0);
-          rCtx.quadraticCurveTo(0, -wid, len * 0.55, 0);
-          rCtx.quadraticCurveTo(0, wid, -len * 0.45, 0);
-          rCtx.closePath();
-          rCtx.fillStyle = `rgb(${rBase},${rBase},${rBase})`;
-          rCtx.fill();
-
-          rCtx.restore();
-        },
-        margin,
-        lx,
-        ly
-      );
-    }
   }
 
   return set;
@@ -1856,7 +1714,7 @@ function configureTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 4;
+  tex.anisotropy = 2;
   tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -1916,27 +1774,33 @@ export function prewarmPBRTextures(): Promise<void> {
   return prewarmPromise;
 }
 
-function getSSRFallbackTextureSet(cacheKey: string, repeatX: number, repeatY: number): PBRTextureSet {
+function getSSRFallbackTextureSet(
+  key: PBRMaterialKey,
+  cacheKey: string,
+  repeatX: number,
+  repeatY: number
+): PBRTextureSet {
   const existing = ssrFallbackCache.get(cacheKey);
   if (existing) return existing;
 
   const white = new Uint8Array([200, 200, 200, 255]);
-  const mid = new Uint8Array([128, 128, 128, 255]);
-
   const map = new THREE.DataTexture(white, 1, 1) as unknown as THREE.CanvasTexture;
-  const bumpMap = new THREE.DataTexture(mid, 1, 1) as unknown as THREE.CanvasTexture;
-  const roughnessMap = new THREE.DataTexture(white, 1, 1) as unknown as THREE.CanvasTexture;
-
-  for (const t of [map, bumpMap, roughnessMap]) {
-    t.wrapS = THREE.RepeatWrapping;
-    t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(repeatX, repeatY);
-  }
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(repeatX, repeatY);
   map.colorSpace = THREE.SRGBColorSpace;
-  bumpMap.colorSpace = THREE.NoColorSpace;
-  roughnessMap.colorSpace = THREE.NoColorSpace;
 
-  const set: PBRTextureSet = { map, bumpMap, roughnessMap };
+  let bumpMap: THREE.CanvasTexture | undefined;
+  if (!NO_BUMP_KEYS.has(key)) {
+    const mid = new Uint8Array([128, 128, 128, 255]);
+    bumpMap = new THREE.DataTexture(mid, 1, 1) as unknown as THREE.CanvasTexture;
+    bumpMap.wrapS = THREE.RepeatWrapping;
+    bumpMap.wrapT = THREE.RepeatWrapping;
+    bumpMap.repeat.set(repeatX, repeatY);
+    bumpMap.colorSpace = THREE.NoColorSpace;
+  }
+
+  const set: PBRTextureSet = bumpMap ? { map, bumpMap } : { map };
   ssrFallbackCache.set(cacheKey, set);
   return set;
 }
@@ -1950,7 +1814,7 @@ export function getPBRTextures(
 
   // Safe SSR guard (never touch document during server rendering)
   if (typeof document === 'undefined') {
-    return getSSRFallbackTextureSet(cacheKey, repeatX, repeatY);
+    return getSSRFallbackTextureSet(key, cacheKey, repeatX, repeatY);
   }
 
   const cached = textureSetCache.get(cacheKey);
@@ -1962,11 +1826,12 @@ export function getPBRTextures(
     baseCanvasCache.set(key, base);
   }
 
-  const set: PBRTextureSet = {
-    map: configureTexture(base.colorCanvas, repeatX, repeatY, true),
-    bumpMap: configureTexture(base.bumpCanvas, repeatX, repeatY, false),
-    roughnessMap: configureTexture(base.roughnessCanvas, repeatX, repeatY, false),
-  };
+  const map = configureTexture(base.colorCanvas, repeatX, repeatY, true);
+  const bumpMap = base.bumpCanvas
+    ? configureTexture(base.bumpCanvas, repeatX, repeatY, false)
+    : undefined;
+
+  const set: PBRTextureSet = bumpMap ? { map, bumpMap } : { map };
 
   textureSetCache.set(cacheKey, set);
   return set;

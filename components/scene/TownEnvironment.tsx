@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getPBRTextures } from '@/lib/pbrTextures';
+import { mergeStaticHierarchy } from '@/lib/mergeStaticGroup';
 import { TOWN_BUILDINGS } from '@/lib/townData';
 
 export interface TownEnvironmentProps {
@@ -74,6 +75,54 @@ const PLAZA_LAMP_ANGLES = [
 // ---------------------------------------------------------------------------
 // Pure Helpers: Deterministic Seeded PRNG, Valley Height & Clearances
 // ---------------------------------------------------------------------------
+
+function bumpProps(t: { bumpMap?: THREE.CanvasTexture }, scale: number) {
+  return t.bumpMap ? { bumpMap: t.bumpMap, bumpScale: scale } : {};
+}
+
+function prepForMerge(
+  source: THREE.BufferGeometry,
+  matrix?: THREE.Matrix4,
+  colorHex?: string
+): THREE.BufferGeometry {
+  const g = source.index ? source.toNonIndexed() : source.clone();
+  if (matrix) g.applyMatrix4(matrix);
+  if (!g.attributes.normal) g.computeVertexNormals();
+
+  const posCount = g.attributes.position.count;
+  if (!g.attributes.uv) {
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(posCount * 2), 2));
+  }
+
+  for (const key of Object.keys(g.attributes)) {
+    if (key !== 'position' && key !== 'normal' && key !== 'uv') {
+      g.deleteAttribute(key);
+    }
+  }
+
+  if (colorHex) {
+    const c = new THREE.Color(colorHex);
+    const colors = new Float32Array(posCount * 3);
+    for (let i = 0; i < posCount; i++) {
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+
+  return g;
+}
+
+function mergePrepared(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  if (!merged) {
+    throw new Error('Failed to merge tree geometries');
+  }
+  merged.computeBoundingSphere();
+  return merged;
+}
 
 function seededRand(seed: number): () => number {
   let s = seed >>> 0;
@@ -198,7 +247,7 @@ function createBeveledArcGeometry(
 ): THREE.BufferGeometry {
   const span = endAngle - startAngle;
   const midR = (innerR + outerR) * 0.5;
-  const segs = Math.max(4, Math.ceil((span * midR) / 0.55));
+  const segs = Math.max(4, Math.min(32, Math.ceil((span * midR) / 1.45)));
   const bIn = innerR + bevel;
   const bOut = outerR - bevel;
 
@@ -305,7 +354,7 @@ function createOrganicFoliageGeometry(
  * Builds a slightly organic ruffled foliage tier for layered cypress/cedar trees.
  */
 function createCypressTierGeometry(seed: number): THREE.BufferGeometry {
-  const geo = new THREE.CylinderGeometry(0.42, 1.0, 1.0, 11, 2);
+  const geo = new THREE.CylinderGeometry(0.42, 1.0, 1.0, 7, 1);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const v = new THREE.Vector3();
 
@@ -335,8 +384,8 @@ function createCypressTierGeometry(seed: number): THREE.BufferGeometry {
 function createParklandTerrainGeometry(): THREE.BufferGeometry {
   const innerR = 35;
   const outerR = 96;
-  const radialSegs = 22;
-  const angularSegs = 96;
+  const radialSegs = 8;
+  const angularSegs = 36;
 
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -711,26 +760,24 @@ const SKY_FRAG = /* glsl */ `
 // ---------------------------------------------------------------------------
 
 interface SharedAssets {
-  barkMat: THREE.MeshStandardMaterial;
-  oakMats: THREE.MeshStandardMaterial[];
-  jacarandaMats: THREE.MeshStandardMaterial[];
-  cypressMats: THREE.MeshStandardMaterial[];
-  shrubMat: THREE.MeshStandardMaterial;
-  soilMat: THREE.MeshStandardMaterial;
-  woodMat: THREE.MeshStandardMaterial;
-  castIronMat: THREE.MeshStandardMaterial;
-  lanternGlassMat: THREE.MeshStandardMaterial;
-  lampFilamentMat: THREE.MeshStandardMaterial;
-  tireMat: THREE.MeshStandardMaterial;
-  alloyMat: THREE.MeshStandardMaterial;
-  carGlassMat: THREE.MeshStandardMaterial;
-  headlightMat: THREE.MeshStandardMaterial;
-  taillightMat: THREE.MeshStandardMaterial;
-  trunkGeo: THREE.TubeGeometry;
-  branchGeo: THREE.TubeGeometry;
-  rootGeo: THREE.ConeGeometry;
+  barkMat: THREE.MeshLambertMaterial;
+  oakFoliageMat: THREE.MeshLambertMaterial;
+  jacarandaFoliageMat: THREE.MeshLambertMaterial;
+  cypressFoliageMat: THREE.MeshLambertMaterial;
+  shrubMat: THREE.MeshLambertMaterial;
+  soilMat: THREE.MeshLambertMaterial;
+  woodMat: THREE.MeshLambertMaterial;
+  castIronMat: THREE.MeshLambertMaterial;
+  lanternGlassMat: THREE.MeshPhongMaterial;
+  lampFilamentMat: THREE.MeshLambertMaterial;
+  tireMat: THREE.MeshLambertMaterial;
+  alloyMat: THREE.MeshPhongMaterial;
+  carGlassMat: THREE.MeshPhongMaterial;
+  headlightMat: THREE.MeshLambertMaterial;
+  taillightMat: THREE.MeshLambertMaterial;
+  bloomMats: Record<string, THREE.MeshLambertMaterial>;
   puffGeos: THREE.BufferGeometry[];
-  cypressTiers: THREE.BufferGeometry[];
+  treeGeos: Record<TreeStyle, { bark: THREE.BufferGeometry; foliage: THREE.BufferGeometry }>;
   lampBaseGeo: THREE.LatheGeometry;
   lampArmGeo: THREE.TubeGeometry;
   lampCapGeo: THREE.ConeGeometry;
@@ -739,7 +786,7 @@ interface SharedAssets {
 }
 
 // ---------------------------------------------------------------------------
-// Realistic Tree Component (Branching Bark + Organic Foliage + Wind Sway)
+// Instanced Realistic Forest (60 Trees → 6 Draw Calls: 3 Bark + 3 Foliage!)
 // ---------------------------------------------------------------------------
 
 const BROADLEAF_PUFFS: Array<[number, number, number, number, number, number]> = [
@@ -764,104 +811,92 @@ const BRANCH_DIRS: Array<[number, number, number]> = [
   [0.18, 5.2, -0.22],
 ];
 
-const RealisticTree = React.memo(function RealisticTree({
-  spec,
-  assets,
-  active,
-}: {
-  spec: TreeSpec;
-  assets: SharedAssets;
-  active: boolean;
-}) {
-  const crownRef = useRef<THREE.Group>(null);
-  const cast = !spec.distant;
+const CYPRESS_TIER_SPECS: Array<{ y: number; s: number; sx: number; sz: number; r: number; m: number }> = [
+  { y: 0.42 + 0.65, s: 0.92, sx: 1.0, sz: 0.96, r: 0.2, m: 0 },
+  { y: 0.98 + 0.65, s: 0.8, sx: 0.94, sz: 1.02, r: 1.1, m: 1 },
+  { y: 1.48 + 0.65, s: 0.68, sx: 1.02, sz: 0.95, r: 2.3, m: 2 },
+  { y: 1.94 + 0.65, s: 0.55, sx: 0.95, sz: 1.0, r: 3.4, m: 1 },
+  { y: 2.36 + 0.65, s: 0.42, sx: 1.0, sz: 0.96, r: 4.2, m: 2 },
+  { y: 2.7 + 0.65, s: 0.28, sx: 0.95, sz: 0.95, r: 5.1, m: 0 },
+];
 
-  useFrame((state) => {
-    if (!active || !crownRef.current) return;
-    const t = state.clock.elapsedTime;
-    const w = t * 1.15 + spec.phase;
-    crownRef.current.rotation.z = Math.sin(w) * spec.swayAmp;
-    crownRef.current.rotation.x = Math.cos(w * 0.78) * spec.swayAmp * 0.65;
+const TREE_SPECIES_LIST: readonly TreeStyle[] = ['oak', 'jacaranda', 'cypress'];
+
+const TREES_BY_SPECIES: Record<TreeStyle, TreeSpec[]> = {
+  oak: TREES.filter((t) => t.style === 'oak'),
+  jacaranda: TREES.filter((t) => t.style === 'jacaranda'),
+  cypress: TREES.filter((t) => t.style === 'cypress'),
+};
+
+const InstancedForest = React.memo(function InstancedForest({
+  assets,
+  foliageRefs,
+}: {
+  assets: SharedAssets;
+  foliageRefs: React.MutableRefObject<Record<TreeStyle, THREE.InstancedMesh | null>>;
+}) {
+  const barkRefs = useRef<Record<TreeStyle, THREE.InstancedMesh | null>>({
+    oak: null,
+    jacaranda: null,
+    cypress: null,
   });
 
-  const palette =
-    spec.style === 'jacaranda'
-      ? assets.jacarandaMats
-      : spec.style === 'cypress'
-        ? assets.cypressMats
-        : assets.oakMats;
+  useLayoutEffect(() => {
+    const dummy = new THREE.Object3D();
+    for (const style of TREE_SPECIES_LIST) {
+      const specs = TREES_BY_SPECIES[style];
+      const barkMesh = barkRefs.current[style];
+      const foliageMesh = foliageRefs.current[style];
+      if (!barkMesh || !foliageMesh) continue;
+
+      for (let i = 0; i < specs.length; i++) {
+        const tree = specs[i];
+        dummy.position.set(tree.pos[0], tree.pos[1], tree.pos[2]);
+        dummy.rotation.set(0, tree.rotY, 0);
+        dummy.scale.setScalar(tree.scale);
+        dummy.updateMatrix();
+        barkMesh.setMatrixAt(i, dummy.matrix);
+        foliageMesh.setMatrixAt(i, dummy.matrix);
+      }
+      barkMesh.instanceMatrix.needsUpdate = true;
+      foliageMesh.instanceMatrix.needsUpdate = true;
+      barkMesh.computeBoundingSphere();
+      foliageMesh.computeBoundingSphere();
+    }
+  }, [foliageRefs]);
+
+  const foliageMats: Record<TreeStyle, THREE.MeshLambertMaterial> = {
+    oak: assets.oakFoliageMat,
+    jacaranda: assets.jacarandaFoliageMat,
+    cypress: assets.cypressFoliageMat,
+  };
 
   return (
-    <group position={spec.pos} rotation={[0, spec.rotY, 0]} scale={spec.scale}>
-      {/* Tapered curved textured bark trunk */}
-      <mesh geometry={assets.trunkGeo} material={assets.barkMat} castShadow={cast} receiveShadow />
-
-      {/* Flared root buttresses anchoring trunk naturally into ground */}
-      {[0, 1.55, 3.1, 4.7].map((ang, i) => (
-        <mesh
-          key={i}
-          geometry={assets.rootGeo}
-          material={assets.barkMat}
-          position={[Math.cos(ang) * 0.12, 0.08, Math.sin(ang) * 0.12]}
-          rotation={[Math.sin(ang) * 0.55, -ang, -Math.cos(ang) * 0.55]}
-          receiveShadow
-        />
-      ))}
-
-      {/* Crown group animated with gentle breeze sway */}
-      <group ref={crownRef} position={[0, spec.style === 'cypress' ? 0.55 : 0.92, 0]}>
-        {spec.style === 'cypress' ? (
-          <group position={[0, 0.1, 0]}>
-            {[
-              { y: 0.42, s: 0.92, sx: 1.0, sz: 0.96, r: 0.2, m: 0 },
-              { y: 0.98, s: 0.8, sx: 0.94, sz: 1.02, r: 1.1, m: 1 },
-              { y: 1.48, s: 0.68, sx: 1.02, sz: 0.95, r: 2.3, m: 2 },
-              { y: 1.94, s: 0.55, sx: 0.95, sz: 1.0, r: 3.4, m: 1 },
-              { y: 2.36, s: 0.42, sx: 1.0, sz: 0.96, r: 4.2, m: 2 },
-              { y: 2.7, s: 0.28, sx: 0.95, sz: 0.95, r: 5.1, m: 0 },
-            ].map((tier, i) => (
-              <mesh
-                key={i}
-                geometry={assets.cypressTiers[i % assets.cypressTiers.length]}
-                material={palette[tier.m]}
-                position={[Math.sin(tier.r) * 0.03, tier.y, Math.cos(tier.r) * 0.03]}
-                scale={[tier.s * tier.sx, tier.s * 0.82, tier.s * tier.sz]}
-                rotation={[0, tier.r, 0]}
-                castShadow={cast}
-                receiveShadow
-              />
-            ))}
-          </group>
-        ) : (
-          <group position={[0, -0.92, 0]}>
-            {/* 4 diverging wooden branches visible from beneath the canopy */}
-            {BRANCH_DIRS.map(([tilt, yaw], i) => (
-              <mesh
-                key={i}
-                geometry={assets.branchGeo}
-                material={assets.barkMat}
-                position={[0, 1.05 + (i % 2) * 0.12, 0]}
-                rotation={[tilt, yaw, (i % 2 === 0 ? 1 : -1) * 0.42]}
-                castShadow={cast}
-              />
-            ))}
-
-            {/* 11 organic overlapping foliage clusters */}
-            {BROADLEAF_PUFFS.map(([px, py, pz, s, mIdx, gIdx], i) => (
-              <mesh
-                key={i}
-                geometry={assets.puffGeos[gIdx]}
-                material={palette[mIdx % palette.length]}
-                position={[px, py, pz]}
-                scale={s}
-                rotation={[i * 0.7, i * 1.3, i * 0.4]}
-                castShadow={cast}
-                receiveShadow
-              />
-            ))}
-          </group>
-        )}
-      </group>
+    <group name="instanced-forest">
+      {TREE_SPECIES_LIST.map((style) => {
+        const count = TREES_BY_SPECIES[style].length;
+        if (count === 0) return null;
+        return (
+          <React.Fragment key={style}>
+            <instancedMesh
+              ref={(el) => {
+                barkRefs.current[style] = el;
+              }}
+              args={[assets.treeGeos[style].bark, assets.barkMat, count]}
+              castShadow
+              receiveShadow
+            />
+            <instancedMesh
+              ref={(el) => {
+                foliageRefs.current[style] = el;
+              }}
+              args={[assets.treeGeos[style].foliage, foliageMats[style], count]}
+              castShadow
+              receiveShadow
+            />
+          </React.Fragment>
+        );
+      })}
     </group>
   );
 });
@@ -885,30 +920,30 @@ const StreetLamp = React.memo(function StreetLamp({
       <mesh geometry={assets.lampBaseGeo} material={assets.castIronMat} castShadow receiveShadow />
 
       {/* Tapered cast-iron pole */}
-      <mesh position={[0, 1.62, 0]} material={assets.castIronMat} castShadow>
-        <cylinderGeometry args={[0.042, 0.068, 2.38, 10]} />
+      <mesh position={[0, 1.62, 0]} material={assets.castIronMat} castShadow receiveShadow>
+        <cylinderGeometry args={[0.042, 0.068, 2.38, 8]} />
       </mesh>
       {/* Mid decorative collar */}
-      <mesh position={[0, 1.95, 0]} material={assets.castIronMat}>
-        <torusGeometry args={[0.066, 0.018, 8, 14]} />
+      <mesh position={[0, 1.95, 0]} material={assets.castIronMat} castShadow receiveShadow>
+        <torusGeometry args={[0.066, 0.018, 6, 8]} />
       </mesh>
 
       {/* Curved gooseneck lantern arm extending forward along +X */}
-      <mesh geometry={assets.lampArmGeo} material={assets.castIronMat} castShadow />
+      <mesh geometry={assets.lampArmGeo} material={assets.castIronMat} castShadow receiveShadow />
 
       {/* Hanging lantern housing at arm tip [0.56, 2.98, 0] */}
       <group position={[0.56, 2.92, 0]}>
-        <mesh position={[0, 0.14, 0]} geometry={assets.lampCapGeo} material={assets.castIronMat} castShadow />
+        <mesh position={[0, 0.14, 0]} geometry={assets.lampCapGeo} material={assets.castIronMat} castShadow receiveShadow />
         {/* Glass lantern body */}
         <mesh position={[0, -0.02, 0]} material={assets.lanternGlassMat}>
           <cylinderGeometry args={[0.105, 0.082, 0.23, 6]} />
         </mesh>
         {/* Warm glowing filament bulb core */}
         <mesh position={[0, -0.01, 0]} material={assets.lampFilamentMat}>
-          <sphereGeometry args={[0.062, 10, 10]} />
+          <sphereGeometry args={[0.062, 6, 6]} />
         </mesh>
         {/* Bottom finial cup */}
-        <mesh position={[0, -0.15, 0]} material={assets.castIronMat}>
+        <mesh position={[0, -0.15, 0]} material={assets.castIronMat} castShadow receiveShadow>
           <coneGeometry args={[0.082, 0.08, 6]} />
         </mesh>
         {/* 4 slim lantern ribs */}
@@ -917,6 +952,8 @@ const StreetLamp = React.memo(function StreetLamp({
             key={i}
             position={[Math.cos(a) * 0.098, -0.02, Math.sin(a) * 0.098]}
             material={assets.castIronMat}
+            castShadow
+            receiveShadow
           >
             <boxGeometry args={[0.012, 0.24, 0.012]} />
           </mesh>
@@ -945,34 +982,34 @@ const ParkBench = React.memo(function ParkBench({
       {[-0.62, 0.62].map((x) => (
         <group key={x} position={[x, 0, 0]}>
           {/* Front & rear legs */}
-          <mesh position={[0, 0.19, 0.16]} rotation={[-0.08, 0, 0]} material={assets.castIronMat} castShadow>
+          <mesh position={[0, 0.19, 0.16]} rotation={[-0.08, 0, 0]} material={assets.castIronMat} castShadow receiveShadow>
             <boxGeometry args={[0.048, 0.39, 0.048]} />
           </mesh>
-          <mesh position={[0, 0.35, -0.18]} rotation={[0.14, 0, 0]} material={assets.castIronMat} castShadow>
+          <mesh position={[0, 0.35, -0.18]} rotation={[0.14, 0, 0]} material={assets.castIronMat} castShadow receiveShadow>
             <boxGeometry args={[0.048, 0.72, 0.048]} />
           </mesh>
           {/* Seat cross-bar */}
-          <mesh position={[0, 0.36, -0.01]} material={assets.castIronMat}>
+          <mesh position={[0, 0.36, -0.01]} material={assets.castIronMat} castShadow receiveShadow>
             <boxGeometry args={[0.045, 0.042, 0.42]} />
           </mesh>
           {/* Curved armrest loop */}
-          <mesh position={[0, 0.52, 0.01]} rotation={[0, Math.PI / 2, 0]} material={assets.castIronMat}>
-            <torusGeometry args={[0.16, 0.018, 6, 12, Math.PI]} />
+          <mesh position={[0, 0.52, 0.01]} rotation={[0, Math.PI / 2, 0]} material={assets.castIronMat} castShadow receiveShadow>
+            <torusGeometry args={[0.16, 0.018, 6, 8, Math.PI]} />
           </mesh>
           {/* Decorative scroll curl beneath seat */}
-          <mesh position={[0, 0.21, 0.0]} rotation={[0, Math.PI / 2, 0]} material={assets.castIronMat}>
-            <torusGeometry args={[0.095, 0.012, 6, 12]} />
+          <mesh position={[0, 0.21, 0.0]} rotation={[0, Math.PI / 2, 0]} material={assets.castIronMat} castShadow receiveShadow>
+            <torusGeometry args={[0.095, 0.012, 6, 8]} />
           </mesh>
         </group>
       ))}
       {/* Under-seat steel tie bar */}
-      <mesh position={[0, 0.22, -0.02]} material={assets.castIronMat}>
+      <mesh position={[0, 0.22, -0.02]} material={assets.castIronMat} castShadow receiveShadow>
         <boxGeometry args={[1.24, 0.028, 0.028]} />
       </mesh>
 
       {/* 3 Individual cedar seat slats */}
       {[-0.09, 0.03, 0.15].map((z, i) => (
-        <mesh key={`s-${i}`} position={[0, 0.395, z]} material={assets.woodMat} castShadow receiveShadow>
+        <mesh key={`s-${i}`} position={[0, 0.395, z]} material={assets.woodMat} receiveShadow>
           <boxGeometry args={[1.44, 0.034, 0.1]} />
         </mesh>
       ))}
@@ -986,7 +1023,7 @@ const ParkBench = React.memo(function ParkBench({
           position={[0, y, z]}
           rotation={[0.24, 0, 0]}
           material={assets.woodMat}
-          castShadow
+          receiveShadow
         >
           <boxGeometry args={[1.44, 0.1, 0.032]} />
         </mesh>
@@ -1011,7 +1048,7 @@ const CurvedPlanter = React.memo(function CurvedPlanter({
   angle: number;
   wallGeo: THREE.BufferGeometry;
   soilGeo: THREE.BufferGeometry;
-  wallMat: THREE.MeshStandardMaterial;
+  wallMat: THREE.MeshLambertMaterial;
   assets: SharedAssets;
 }) {
   const bushes = useMemo(() => {
@@ -1042,18 +1079,15 @@ const CurvedPlanter = React.memo(function CurvedPlanter({
             material={assets.shrubMat}
             scale={[b.s * 1.15, b.s * 0.72, b.s * 1.1]}
             rotation={[0, i * 1.1, 0]}
-            castShadow
             receiveShadow
           />
           {b.bloom && (
             <>
-              <mesh position={[b.s * 0.45, b.s * 0.48, b.s * 0.2]}>
+              <mesh position={[b.s * 0.45, b.s * 0.48, b.s * 0.2]} material={assets.bloomMats[b.bloom]}>
                 <dodecahedronGeometry args={[0.048, 0]} />
-                <meshStandardMaterial color={b.bloom} roughness={0.82} />
               </mesh>
-              <mesh position={[-b.s * 0.35, b.s * 0.52, -b.s * 0.28]}>
+              <mesh position={[-b.s * 0.35, b.s * 0.52, -b.s * 0.28]} material={assets.bloomMats[b.bloom]}>
                 <dodecahedronGeometry args={[0.04, 0]} />
-                <meshStandardMaterial color={b.bloom} roughness={0.82} />
               </mesh>
             </>
           )}
@@ -1080,10 +1114,10 @@ const MiniatureCar = React.memo(function MiniatureCar({
 }) {
   const paintMat = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhongMaterial({
         color,
-        roughness: 0.18,
-        metalness: 0.35,
+        shininess: 95,
+        specular: '#e2e8f0',
       }),
     [color]
   );
@@ -1117,17 +1151,16 @@ const MiniatureCar = React.memo(function MiniatureCar({
         material={assets.carGlassMat}
         rotation={[0, -Math.PI / 2, 0]}
         position={[0, 0.39, 0]}
-        castShadow
       />
 
       {/* Painted body-color roof panel cap */}
-      <mesh position={[0, 0.655, -0.14]} material={paintMat} castShadow>
+      <mesh position={[0, 0.655, -0.14]} material={paintMat} castShadow receiveShadow>
         <boxGeometry args={[0.72, 0.042, 0.72]} />
       </mesh>
 
       {/* Side wing mirrors */}
       {[-0.45, 0.45].map((x, i) => (
-        <mesh key={i} position={[x, 0.43, 0.28]} material={paintMat} castShadow>
+        <mesh key={i} position={[x, 0.43, 0.28]} material={paintMat} castShadow receiveShadow>
           <boxGeometry args={[0.09, 0.055, 0.07]} />
         </mesh>
       ))}
@@ -1165,11 +1198,11 @@ const MiniatureCar = React.memo(function MiniatureCar({
         [0.43, 0.54],
       ].map(([x, z], i) => (
         <group key={i} position={[x, 0.145, z]} rotation={[0, 0, Math.PI / 2]}>
-          <mesh material={assets.tireMat} castShadow>
-            <cylinderGeometry args={[0.145, 0.145, 0.115, 16]} />
+          <mesh material={assets.tireMat}>
+            <cylinderGeometry args={[0.145, 0.145, 0.115, 8]} />
           </mesh>
           <mesh position={[0, x > 0 ? 0.058 : -0.058, 0]} material={assets.alloyMat}>
-            <cylinderGeometry args={[0.088, 0.088, 0.015, 12]} />
+            <cylinderGeometry args={[0.088, 0.088, 0.015, 8]} />
           </mesh>
         </group>
       ))}
@@ -1191,6 +1224,12 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
   const fogRef = useRef<THREE.Fog>(null);
   const bgRef = useRef<THREE.Color>(null);
   const cloudRefs = useRef<Array<THREE.Group | null>>([]);
+  const staticEnvRef = useRef<THREE.Group>(null);
+  const foliageRefs = useRef<Record<TreeStyle, THREE.InstancedMesh | null>>({
+    oak: null,
+    jacaranda: null,
+    cypress: null,
+  });
   const nightFactorRef = useRef(isNight ? 1 : 0);
 
   // Procedural PBR Texture Sets (globally cached in lib/pbrTextures — never dispose!)
@@ -1210,70 +1249,48 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
 
   // Materials owned by this component (disposed cleanly on unmount)
   const terrainMats = useMemo(() => {
-    const grass = new THREE.MeshStandardMaterial({
+    const grass = new THREE.MeshLambertMaterial({
       map: tex.grass.map,
-      bumpMap: tex.grass.bumpMap,
-      bumpScale: 0.14,
-      roughnessMap: tex.grass.roughnessMap,
-      roughness: 1.0,
+      ...bumpProps(tex.grass, 0.14),
       color: DAY_GRASS_TINT.clone(),
     });
-    const hills = new THREE.MeshStandardMaterial({
+    const hills = new THREE.MeshLambertMaterial({
       map: tex.hills.map,
-      bumpMap: tex.hills.bumpMap,
-      bumpScale: 0.22,
-      roughnessMap: tex.hills.roughnessMap,
-      roughness: 1.0,
+      ...bumpProps(tex.hills, 0.22),
       color: DAY_HILL_TINT.clone(),
     });
-    const roadRing = new THREE.MeshStandardMaterial({
+    const roadRing = new THREE.MeshLambertMaterial({
       map: tex.asphaltRing.map,
-      bumpMap: tex.asphaltRing.bumpMap,
-      bumpScale: 0.06,
-      roughnessMap: tex.asphaltRing.roughnessMap,
-      roughness: 0.96,
+      ...bumpProps(tex.asphaltRing, 0.06),
       color: DAY_ROAD_TINT.clone(),
     });
-    const roadRadial = new THREE.MeshStandardMaterial({
+    const roadRadial = new THREE.MeshLambertMaterial({
       map: tex.asphaltRadial.map,
-      bumpMap: tex.asphaltRadial.bumpMap,
-      bumpScale: 0.05,
-      roughnessMap: tex.asphaltRadial.roughnessMap,
-      roughness: 0.96,
+      ...bumpProps(tex.asphaltRadial, 0.05),
       color: DAY_ROAD_TINT.clone(),
     });
-    const plaza = new THREE.MeshStandardMaterial({
+    const plaza = new THREE.MeshLambertMaterial({
       map: tex.cobble.map,
-      bumpMap: tex.cobble.bumpMap,
-      bumpScale: 0.055,
-      roughnessMap: tex.cobble.roughnessMap,
-      roughness: 0.92,
+      ...bumpProps(tex.cobble, 0.055),
       color: DAY_PLAZA_TINT.clone(),
     });
-    const curb = new THREE.MeshStandardMaterial({
+    const curb = new THREE.MeshLambertMaterial({
       map: tex.curb.map,
-      bumpMap: tex.curb.bumpMap,
-      bumpScale: 0.04,
-      roughnessMap: tex.curb.roughnessMap,
-      roughness: 0.92,
+      ...bumpProps(tex.curb, 0.04),
       color: DAY_CURB_TINT.clone(),
     });
-    const slate = new THREE.MeshStandardMaterial({
+    const slate = new THREE.MeshLambertMaterial({
       map: tex.curb.map,
-      bumpMap: tex.curb.bumpMap,
-      bumpScale: 0.03,
-      roughness: 0.85,
+      ...bumpProps(tex.curb, 0.03),
       color: DAY_SLATE_TINT.clone(),
     });
-    const lanePaint = new THREE.MeshStandardMaterial({
+    const lanePaint = new THREE.MeshLambertMaterial({
       color: '#e6e4de',
-      roughness: 0.78,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     });
-    const cloud = new THREE.MeshStandardMaterial({
+    const cloud = new THREE.MeshLambertMaterial({
       color: '#f4f7fa',
-      roughness: 0.95,
       transparent: true,
       opacity: 0.84,
       depthWrite: false,
@@ -1295,100 +1312,94 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
 
   // Shared props/foliage asset pool
   const assets = useMemo<SharedAssets>(() => {
-    const barkMat = new THREE.MeshStandardMaterial({
+    const barkMat = new THREE.MeshLambertMaterial({
       map: tex.bark.map,
-      bumpMap: tex.bark.bumpMap,
-      bumpScale: 0.09,
-      roughnessMap: tex.bark.roughnessMap,
-      roughness: 0.98,
+      ...bumpProps(tex.bark, 0.09),
       color: '#cbb9a6',
     });
 
-    const makeLeafMat = (hex: string) =>
-      new THREE.MeshStandardMaterial({
+    const makeInstancedFoliageMat = () =>
+      new THREE.MeshLambertMaterial({
         map: tex.foliage.map,
-        bumpMap: tex.foliage.bumpMap,
-        bumpScale: 0.08,
-        roughnessMap: tex.foliage.roughnessMap,
-        roughness: 0.95,
-        color: hex,
+        ...bumpProps(tex.foliage, 0.08),
+        vertexColors: true,
+        color: DAY_FOLIAGE_MUL.clone(),
       });
 
-    const oakMats = OAK_GREENS.map(makeLeafMat);
-    const jacarandaMats = JACARANDA_TONES.map(makeLeafMat);
-    const cypressMats = CYPRESS_TONES.map(makeLeafMat);
-    const shrubMat = makeLeafMat('#466c41');
+    const oakFoliageMat = makeInstancedFoliageMat();
+    const jacarandaFoliageMat = makeInstancedFoliageMat();
+    const cypressFoliageMat = makeInstancedFoliageMat();
 
-    const soilMat = new THREE.MeshStandardMaterial({
-      color: '#4a3a2d',
-      roughness: 0.98,
+    const shrubMat = new THREE.MeshLambertMaterial({
+      map: tex.foliage.map,
+      ...bumpProps(tex.foliage, 0.08),
+      color: '#466c41',
     });
 
-    const woodMat = new THREE.MeshStandardMaterial({
+    const soilMat = new THREE.MeshLambertMaterial({
+      color: '#4a3a2d',
+    });
+
+    const woodMat = new THREE.MeshLambertMaterial({
       map: tex.wood.map,
-      bumpMap: tex.wood.bumpMap,
-      bumpScale: 0.04,
-      roughnessMap: tex.wood.roughnessMap,
-      roughness: 0.85,
+      ...bumpProps(tex.wood, 0.04),
       color: '#d4b496',
     });
 
-    const castIronMat = new THREE.MeshStandardMaterial({
+    const castIronMat = new THREE.MeshLambertMaterial({
       color: '#1e2630',
-      roughness: 0.44,
-      metalness: 0.72,
     });
 
-    const lanternGlassMat = new THREE.MeshStandardMaterial({
+    const lanternGlassMat = new THREE.MeshPhongMaterial({
       color: '#fff6de',
-      roughness: 0.12,
-      metalness: 0.45,
+      shininess: 95,
+      specular: '#e2e8f0',
       transparent: true,
       opacity: 0.38,
       depthWrite: false,
     });
 
-    const lampFilamentMat = new THREE.MeshStandardMaterial({
+    const lampFilamentMat = new THREE.MeshLambertMaterial({
       color: '#fff1cc',
       emissive: '#ffbe55',
       emissiveIntensity: 0.25,
-      roughness: 0.2,
       toneMapped: false,
     });
 
-    const tireMat = new THREE.MeshStandardMaterial({
+    const tireMat = new THREE.MeshLambertMaterial({
       color: '#1d2228',
-      roughness: 0.86,
-      metalness: 0.06,
     });
 
-    const alloyMat = new THREE.MeshStandardMaterial({
+    const alloyMat = new THREE.MeshPhongMaterial({
       color: '#b8c0ca',
-      roughness: 0.26,
-      metalness: 0.88,
+      shininess: 95,
+      specular: '#e2e8f0',
     });
 
-    const carGlassMat = new THREE.MeshStandardMaterial({
+    const carGlassMat = new THREE.MeshPhongMaterial({
       color: '#1b2633',
-      roughness: 0.12,
-      metalness: 0.45,
+      shininess: 95,
+      specular: '#e2e8f0',
     });
 
-    const headlightMat = new THREE.MeshStandardMaterial({
+    const headlightMat = new THREE.MeshLambertMaterial({
       color: '#fef3c7',
       emissive: '#fde68a',
       emissiveIntensity: 0.22,
-      roughness: 0.18,
       toneMapped: false,
     });
 
-    const taillightMat = new THREE.MeshStandardMaterial({
+    const taillightMat = new THREE.MeshLambertMaterial({
       color: '#991b1b',
       emissive: '#ef4444',
       emissiveIntensity: 0.2,
-      roughness: 0.28,
       toneMapped: false,
     });
+
+    const bloomMats: Record<string, THREE.MeshLambertMaterial> = {};
+    for (const c of BLOOM_COLORS) {
+      bloomMats[c] = new THREE.MeshLambertMaterial({ color: c });
+    }
 
     // Tapered subtly curved tree trunk
     const trunkCurve = new THREE.CatmullRomCurve3([
@@ -1397,7 +1408,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       new THREE.Vector3(-0.02, 0.98, -0.03),
       new THREE.Vector3(0.02, 1.48, 0.01),
     ]);
-    const trunkGeo = new THREE.TubeGeometry(trunkCurve, 8, 0.115, 8, false);
+    const trunkGeo = new THREE.TubeGeometry(trunkCurve, 6, 0.115, 5, false);
     // Taper radius gently from base to crown
     const tp = trunkGeo.attributes.position as THREE.BufferAttribute;
     const tv = new THREE.Vector3();
@@ -1416,14 +1427,14 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       new THREE.Vector3(0.14, 0.34, 0.06),
       new THREE.Vector3(0.28, 0.72, 0.12),
     ]);
-    const branchGeo = new THREE.TubeGeometry(branchCurve, 6, 0.046, 6, false);
+    const branchGeo = new THREE.TubeGeometry(branchCurve, 4, 0.046, 5, false);
 
-    const rootGeo = new THREE.ConeGeometry(0.11, 0.38, 6);
+    const rootGeo = new THREE.ConeGeometry(0.11, 0.38, 5);
 
     const puffGeos = [
-      createOrganicFoliageGeometry(1, 1.2, 0.82, 0.22),
-      createOrganicFoliageGeometry(1, 3.7, 0.86, 0.2),
-      createOrganicFoliageGeometry(1, 6.9, 0.78, 0.24),
+      createOrganicFoliageGeometry(0, 1.2, 0.82, 0.22),
+      createOrganicFoliageGeometry(0, 3.7, 0.86, 0.2),
+      createOrganicFoliageGeometry(0, 6.9, 0.78, 0.24),
     ];
 
     const cypressTiers = [
@@ -1431,6 +1442,78 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       createCypressTierGeometry(2.5),
       createCypressTierGeometry(4.9),
     ];
+
+    // Build merged single-draw-call bark & vertex-colored foliage geometries per species
+    const mat4 = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const scl = new THREE.Vector3();
+
+    const makeBarkBaseParts = (withBranches: boolean): THREE.BufferGeometry[] => {
+      const parts: THREE.BufferGeometry[] = [prepForMerge(trunkGeo)];
+      for (const ang of [0, 1.55, 3.1, 4.7]) {
+        pos.set(Math.cos(ang) * 0.12, 0.08, Math.sin(ang) * 0.12);
+        euler.set(Math.sin(ang) * 0.55, -ang, -Math.cos(ang) * 0.55);
+        quat.setFromEuler(euler);
+        scl.set(1, 1, 1);
+        mat4.compose(pos, quat, scl);
+        parts.push(prepForMerge(rootGeo, mat4));
+      }
+      if (withBranches) {
+        BRANCH_DIRS.forEach(([tilt, yaw], i) => {
+          pos.set(0, 1.05 + (i % 2) * 0.12, 0);
+          euler.set(tilt, yaw, (i % 2 === 0 ? 1 : -1) * 0.42);
+          quat.setFromEuler(euler);
+          scl.set(1, 1, 1);
+          mat4.compose(pos, quat, scl);
+          parts.push(prepForMerge(branchGeo, mat4));
+        });
+      }
+      return parts;
+    };
+
+    const makeBroadleafFoliage = (paletteHex: string[]): THREE.BufferGeometry => {
+      const parts = BROADLEAF_PUFFS.map(([px, py, pz, s, mIdx, gIdx], i) => {
+        pos.set(px, py, pz);
+        euler.set(i * 0.7, i * 1.3, i * 0.4);
+        quat.setFromEuler(euler);
+        scl.set(s, s, s);
+        mat4.compose(pos, quat, scl);
+        return prepForMerge(puffGeos[gIdx], mat4, paletteHex[mIdx % paletteHex.length]);
+      });
+      return mergePrepared(parts);
+    };
+
+    const cypressFoliageParts = CYPRESS_TIER_SPECS.map((tier, i) => {
+      pos.set(Math.sin(tier.r) * 0.03, tier.y, Math.cos(tier.r) * 0.03);
+      euler.set(0, tier.r, 0);
+      quat.setFromEuler(euler);
+      scl.set(tier.s * tier.sx, tier.s * 0.82, tier.s * tier.sz);
+      mat4.compose(pos, quat, scl);
+      return prepForMerge(cypressTiers[i % cypressTiers.length], mat4, CYPRESS_TONES[tier.m]);
+    });
+
+    const treeGeos: Record<TreeStyle, { bark: THREE.BufferGeometry; foliage: THREE.BufferGeometry }> = {
+      oak: {
+        bark: mergePrepared(makeBarkBaseParts(true)),
+        foliage: makeBroadleafFoliage(OAK_GREENS),
+      },
+      jacaranda: {
+        bark: mergePrepared(makeBarkBaseParts(true)),
+        foliage: makeBroadleafFoliage(JACARANDA_TONES),
+      },
+      cypress: {
+        bark: mergePrepared(makeBarkBaseParts(false)),
+        foliage: mergePrepared(cypressFoliageParts),
+      },
+    };
+
+    // Dispose raw source geometries now baked into merged buffers
+    trunkGeo.dispose();
+    branchGeo.dispose();
+    rootGeo.dispose();
+    cypressTiers.forEach((g) => g.dispose());
 
     // Fluted cast-iron streetlamp pedestal profile
     const basePts = [
@@ -1443,7 +1526,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       new THREE.Vector2(0.078, 0.46),
       new THREE.Vector2(0.0, 0.46),
     ];
-    const lampBaseGeo = new THREE.LatheGeometry(basePts, 10);
+    const lampBaseGeo = new THREE.LatheGeometry(basePts, 8);
 
     // Gooseneck curved lantern arm
     const armCurve = new THREE.CatmullRomCurve3([
@@ -1453,7 +1536,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       new THREE.Vector3(0.5, 3.16, 0),
       new THREE.Vector3(0.56, 3.04, 0),
     ]);
-    const lampArmGeo = new THREE.TubeGeometry(armCurve, 12, 0.026, 8, false);
+    const lampArmGeo = new THREE.TubeGeometry(armCurve, 8, 0.026, 6, false);
     const lampCapGeo = new THREE.ConeGeometry(0.155, 0.11, 6);
 
     // Sculpted 2-box car body side profile (local +X = front, centered around 0)
@@ -1473,7 +1556,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       bevelEnabled: true,
       bevelThickness: 0.04,
       bevelSize: 0.03,
-      bevelSegments: 2,
+      bevelSegments: 1,
     });
     carBodyGeo.translate(0, 0, -0.42);
 
@@ -1490,15 +1573,15 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       bevelEnabled: true,
       bevelThickness: 0.03,
       bevelSize: 0.02,
-      bevelSegments: 2,
+      bevelSegments: 1,
     });
     carCabinGeo.translate(0, 0, -0.34);
 
     return {
       barkMat,
-      oakMats,
-      jacarandaMats,
-      cypressMats,
+      oakFoliageMat,
+      jacarandaFoliageMat,
+      cypressFoliageMat,
       shrubMat,
       soilMat,
       woodMat,
@@ -1510,11 +1593,9 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       carGlassMat,
       headlightMat,
       taillightMat,
-      trunkGeo,
-      branchGeo,
-      rootGeo,
+      bloomMats,
       puffGeos,
-      cypressTiers,
+      treeGeos,
       lampBaseGeo,
       lampArmGeo,
       lampCapGeo,
@@ -1572,15 +1653,8 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
     };
   }, []);
 
-  // Save base leaf colors so Night tinting multiplies cleanly without cumulative drift
-  const baseLeafColors = useMemo(() => {
-    return {
-      oak: OAK_GREENS.map((h) => new THREE.Color(h)),
-      jacaranda: JACARANDA_TONES.map((h) => new THREE.Color(h)),
-      cypress: CYPRESS_TONES.map((h) => new THREE.Color(h)),
-      shrub: new THREE.Color('#466c41'),
-    };
-  }, []);
+  // Save base shrub color so Night tinting multiplies cleanly without cumulative drift
+  const baseShrubColor = useMemo(() => new THREE.Color('#466c41'), []);
 
   const scratchColor = useMemo(() => new THREE.Color(), []);
 
@@ -1589,9 +1663,9 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
     return () => {
       Object.values(terrainMats).forEach((m) => m.dispose());
       assets.barkMat.dispose();
-      assets.oakMats.forEach((m) => m.dispose());
-      assets.jacarandaMats.forEach((m) => m.dispose());
-      assets.cypressMats.forEach((m) => m.dispose());
+      assets.oakFoliageMat.dispose();
+      assets.jacarandaFoliageMat.dispose();
+      assets.cypressFoliageMat.dispose();
       assets.shrubMat.dispose();
       assets.soilMat.dispose();
       assets.woodMat.dispose();
@@ -1603,11 +1677,12 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       assets.carGlassMat.dispose();
       assets.headlightMat.dispose();
       assets.taillightMat.dispose();
-      assets.trunkGeo.dispose();
-      assets.branchGeo.dispose();
-      assets.rootGeo.dispose();
+      Object.values(assets.bloomMats).forEach((m) => m.dispose());
       assets.puffGeos.forEach((g) => g.dispose());
-      assets.cypressTiers.forEach((g) => g.dispose());
+      TREE_SPECIES_LIST.forEach((style) => {
+        assets.treeGeos[style].bark.dispose();
+        assets.treeGeos[style].foliage.dispose();
+      });
       assets.lampBaseGeo.dispose();
       assets.lampArmGeo.dispose();
       assets.lampCapGeo.dispose();
@@ -1625,6 +1700,13 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       });
     };
   }, [terrainMats, assets, worldGeos]);
+
+  // Merge all static environment meshes into ~22 batched draw calls (StrictMode-safe)
+  useLayoutEffect(() => {
+    if (!staticEnvRef.current) return;
+    const res = mergeStaticHierarchy(staticEnvRef.current);
+    return () => res.dispose();
+  }, []);
 
   const innerDashes = useMemo(
     () => Array.from({ length: 30 }, (_, i) => (i / 30) * Math.PI * 2),
@@ -1688,7 +1770,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
     if (hemiLightRef.current) {
       hemiLightRef.current.intensity = THREE.MathUtils.damp(
         hemiLightRef.current.intensity,
-        isNight ? 0.42 : 0.92,
+        isNight ? 0.42 : 1.15,
         4.2,
         dt
       );
@@ -1718,14 +1800,20 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
 
     // Subtle multiplicative night foliage cooling preserving natural botanical hue variety
     scratchColor.copy(DAY_FOLIAGE_MUL).lerp(NIGHT_FOLIAGE_MUL, nf);
-    assets.oakMats.forEach((m, i) => m.color.copy(baseLeafColors.oak[i]).multiply(scratchColor));
-    assets.jacarandaMats.forEach((m, i) =>
-      m.color.copy(baseLeafColors.jacaranda[i]).multiply(scratchColor)
-    );
-    assets.cypressMats.forEach((m, i) =>
-      m.color.copy(baseLeafColors.cypress[i]).multiply(scratchColor)
-    );
-    assets.shrubMat.color.copy(baseLeafColors.shrub).multiply(scratchColor);
+    assets.oakFoliageMat.color.copy(scratchColor);
+    assets.jacarandaFoliageMat.color.copy(scratchColor);
+    assets.cypressFoliageMat.color.copy(scratchColor);
+    assets.shrubMat.color.copy(baseShrubColor).multiply(scratchColor);
+
+    // Gentle living breeze sway across the 3 instanced foliage layers (zero per-tree loop)
+    for (let i = 0; i < TREE_SPECIES_LIST.length; i++) {
+      const style = TREE_SPECIES_LIST[i];
+      const fMesh = foliageRefs.current[style];
+      if (!fMesh) continue;
+      const phase = i * 1.9;
+      fMesh.position.x = Math.sin(t * 1.05 + phase) * 0.028;
+      fMesh.position.z = Math.cos(t * 0.82 + phase) * 0.02;
+    }
 
     // Lantern filaments & car headlights/taillights warm up at night
     const targetLampGlow = active ? (isNight ? 2.6 : 0.22) : 0.14;
@@ -1778,7 +1866,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
 
       {/* Smooth vertical gradient Sky Dome */}
       <mesh material={terrainMats.sky} renderOrder={-2}>
-        <sphereGeometry args={[120, 32, 24]} />
+        <sphereGeometry args={[120, 24, 16]} />
       </mesh>
 
       {/* Drifting soft multi-puff daytime clouds */}
@@ -1793,44 +1881,13 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
         >
           {cloud.puffs.map(([px, py, pz, r], pi) => (
             <mesh key={pi} position={[px, py, pz]} scale={[1.22, 0.56, 0.95]} material={terrainMats.cloud}>
-              <dodecahedronGeometry args={[r, 1]} />
+              <dodecahedronGeometry args={[r, 0]} />
             </mesh>
           ))}
         </group>
       ))}
 
-      {/* Offline softbox Environment (zero external HDR CDN dependency) */}
-      <Environment
-        resolution={256}
-        frames={1}
-        environmentIntensity={isNight ? 0.3 : 0.68}
-      >
-        <Lightformer
-          form="rect"
-          intensity={1.75}
-          color={isNight ? '#6e9be0' : '#fff7e6'}
-          position={[4, 14, 8]}
-          rotation={[Math.PI / 2, 0, 0]}
-          scale={[26, 26, 1]}
-        />
-        <Lightformer
-          form="circle"
-          intensity={1.15}
-          color={isNight ? '#334866' : '#dceefd'}
-          position={[-16, 10, -12]}
-          scale={16}
-        />
-        <Lightformer
-          form="ring"
-          intensity={0.55}
-          color={isNight ? '#1e293b' : '#f1f5f9'}
-          position={[0, 18, 0]}
-          rotation={[Math.PI / 2, 0, 0]}
-          scale={30}
-        />
-      </Environment>
-
-      {/* Primary Key Sun / Moon Light */}
+      {/* Primary Key Sun / Moon Light (shared lightweight Environment lives at Canvas root) */}
       <directionalLight
         ref={sunLightRef}
         position={[24, 32, 18]}
@@ -1859,7 +1916,7 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
       {/* Hemisphere bounce */}
       <hemisphereLight
         ref={hemiLightRef}
-        args={['#dcebf7', '#8d9f7b', 0.92]}
+        args={['#dcebf7', '#8d9f7b', 1.15]}
       />
 
       {/* Gentle warm plaza ambiance light active only at night */}
@@ -1872,163 +1929,163 @@ export function TownEnvironment({ isNight, active }: TownEnvironmentProps) {
         decay={2}
       />
 
-      {/* Lush PBR Grass Lawn Ground */}
-      <mesh
-        position={[0, -0.02, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        receiveShadow
-        material={terrainMats.grass}
-      >
-        <circleGeometry args={[37.5, 72]} />
-      </mesh>
+      {/* Instanced branching trees (60 Oaks, Jacarandas & Cypresses → 6 draw calls!) */}
+      <InstancedForest assets={assets} foliageRefs={foliageRefs} />
 
-      {/* Continuous Rolling Distant Parkland Valley Hills (r = 35..96) */}
-      <mesh geometry={worldGeos.hills} material={terrainMats.hills} receiveShadow />
-
-      {/* Cobblestone / Travertine Central Town Square Plaza (r = 6.8) */}
-      <mesh position={[0, 0.015, 0]} receiveShadow material={terrainMats.plaza}>
-        <cylinderGeometry args={[PLAZA_RADIUS, PLAZA_RADIUS + 0.08, 0.034, 64]} />
-      </mesh>
-      {/* Decorative concentric slate-stone border rings */}
-      <mesh position={[0, 0.0335, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={terrainMats.slate}>
-        <ringGeometry args={[5.42, 5.66, 64]} />
-      </mesh>
-      <mesh position={[0, 0.0335, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={terrainMats.slate}>
-        <ringGeometry args={[2.68, 2.84, 56]} />
-      </mesh>
-      {/* Raised beveled stone curb rim framing the central plaza */}
-      <mesh geometry={worldGeos.plazaCurb} material={terrainMats.curb} castShadow receiveShadow />
-
-      {/* 4 Curved Low Stone Planter Beds with Shrubs & Warm Blooms */}
-      {worldGeos.planters.map((p, i) => (
-        <CurvedPlanter
-          key={`planter-${i}`}
-          angle={p.angle}
-          wallGeo={p.wallGeo}
-          soilGeo={p.soilGeo}
-          wallMat={terrainMats.curb}
-          assets={assets}
-        />
-      ))}
-
-      {/* Inner Ring Road (r = 6.9..10.2) */}
-      <mesh
-        position={[0, 0.01, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        receiveShadow
-        material={terrainMats.roadRing}
-      >
-        <ringGeometry args={[INNER_ROAD_IN, INNER_ROAD_OUT, 80]} />
-      </mesh>
-
-      {/* Outer Loop Road (r = 16.5..18.8) */}
-      <mesh
-        position={[0, 0.01, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        receiveShadow
-        material={terrainMats.roadRing}
-      >
-        <ringGeometry args={[OUTER_ROAD_IN, OUTER_ROAD_OUT, 96]} />
-      </mesh>
-
-      {/* Raised beveled concrete curb arcs along road edges */}
-      {worldGeos.innerRoadOuterCurbs.map((geo, i) => (
-        <mesh key={`ic-${i}`} geometry={geo} material={terrainMats.curb} castShadow receiveShadow />
-      ))}
-      {worldGeos.outerRoadInnerCurbs.map((geo, i) => (
-        <mesh key={`oc-in-${i}`} geometry={geo} material={terrainMats.curb} castShadow receiveShadow />
-      ))}
-      {worldGeos.outerRoadOuterCurbs.map((geo, i) => (
-        <mesh key={`oc-out-${i}`} geometry={geo} material={terrainMats.curb} castShadow receiveShadow />
-      ))}
-
-      {/* 6 Radial Connector Streets with low side curbs */}
-      {RADIAL_STREET_ANGLES.map((a, idx) => (
-        <group
-          key={`rad-${idx}`}
-          position={[Math.cos(a) * 13.4, 0, Math.sin(a) * 13.4]}
-          rotation={[0, -a, 0]}
+      {/* Merged Static Environment Geometry (terrain, roads, curbs, planters, lamps, benches, cars) */}
+      <group ref={staticEnvRef} name="town-static-env">
+        {/* Lush PBR Grass Lawn Ground */}
+        <mesh
+          position={[0, -0.02, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          receiveShadow
+          material={terrainMats.grass}
         >
-          <mesh
-            position={[0, 0.011, 0]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            receiveShadow
-            material={terrainMats.roadRadial}
+          <circleGeometry args={[37.5, 36]} />
+        </mesh>
+
+        {/* Continuous Rolling Distant Parkland Valley Hills (r = 35..96) */}
+        <mesh geometry={worldGeos.hills} material={terrainMats.hills} receiveShadow />
+
+        {/* Cobblestone / Travertine Central Town Square Plaza (r = 6.8) */}
+        <mesh position={[0, 0.015, 0]} receiveShadow material={terrainMats.plaza}>
+          <cylinderGeometry args={[PLAZA_RADIUS, PLAZA_RADIUS + 0.08, 0.034, 32]} />
+        </mesh>
+        {/* Decorative concentric slate-stone border rings */}
+        <mesh position={[0, 0.0335, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={terrainMats.slate}>
+          <ringGeometry args={[5.42, 5.66, 32]} />
+        </mesh>
+        <mesh position={[0, 0.0335, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow material={terrainMats.slate}>
+          <ringGeometry args={[2.68, 2.84, 32]} />
+        </mesh>
+        {/* Raised beveled stone curb rim framing the central plaza */}
+        <mesh geometry={worldGeos.plazaCurb} material={terrainMats.curb} receiveShadow />
+
+        {/* 4 Curved Low Stone Planter Beds with Shrubs & Warm Blooms */}
+        {worldGeos.planters.map((p, i) => (
+          <CurvedPlanter
+            key={`planter-${i}`}
+            angle={p.angle}
+            wallGeo={p.wallGeo}
+            soilGeo={p.soilGeo}
+            wallMat={terrainMats.curb}
+            assets={assets}
+          />
+        ))}
+
+        {/* Inner Ring Road (r = 6.9..10.2) */}
+        <mesh
+          position={[0, 0.01, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          receiveShadow
+          material={terrainMats.roadRing}
+        >
+          <ringGeometry args={[INNER_ROAD_IN, INNER_ROAD_OUT, 36]} />
+        </mesh>
+
+        {/* Outer Loop Road (r = 16.5..18.8) */}
+        <mesh
+          position={[0, 0.01, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          receiveShadow
+          material={terrainMats.roadRing}
+        >
+          <ringGeometry args={[OUTER_ROAD_IN, OUTER_ROAD_OUT, 40]} />
+        </mesh>
+
+        {/* Raised beveled concrete curb arcs along road edges */}
+        {worldGeos.innerRoadOuterCurbs.map((geo, i) => (
+          <mesh key={`ic-${i}`} geometry={geo} material={terrainMats.curb} receiveShadow />
+        ))}
+        {worldGeos.outerRoadInnerCurbs.map((geo, i) => (
+          <mesh key={`oc-in-${i}`} geometry={geo} material={terrainMats.curb} receiveShadow />
+        ))}
+        {worldGeos.outerRoadOuterCurbs.map((geo, i) => (
+          <mesh key={`oc-out-${i}`} geometry={geo} material={terrainMats.curb} receiveShadow />
+        ))}
+
+        {/* 6 Radial Connector Streets with low side curbs */}
+        {RADIAL_STREET_ANGLES.map((a, idx) => (
+          <group
+            key={`rad-${idx}`}
+            position={[Math.cos(a) * 13.4, 0, Math.sin(a) * 13.4]}
+            rotation={[0, -a, 0]}
           >
-            <planeGeometry args={[6.6, 2.3]} />
-          </mesh>
-          {/* Left & right low concrete curb edging */}
-          {[-1.24, 1.24].map((zOff) => (
             <mesh
-              key={zOff}
-              position={[0, 0.036, zOff]}
-              material={terrainMats.curb}
-              castShadow
-              receiveShadow
-            >
-              <boxGeometry args={[6.15, 0.072, 0.18]} />
-            </mesh>
-          ))}
-        </group>
-      ))}
-
-      {/* Bold pedestrian zebra crosswalk stripes around central plaza */}
-      {CROSSWALK_ANGLES.map((a, idx) => (
-        <group key={`cw-${idx}`} rotation={[0, a, 0]}>
-          {[-0.86, -0.43, 0, 0.43, 0.86].map((stripeX) => (
-            <mesh
-              key={stripeX}
-              position={[stripeX, 0.022, 7.65]}
+              position={[0, 0.011, 0]}
               rotation={[-Math.PI / 2, 0, 0]}
-              material={terrainMats.lanePaint}
+              receiveShadow
+              material={terrainMats.roadRadial}
             >
-              <planeGeometry args={[0.24, 1.05]} />
+              <planeGeometry args={[6.6, 2.3]} />
             </mesh>
-          ))}
-        </group>
-      ))}
+            {/* Left & right low concrete curb edging */}
+            {[-1.24, 1.24].map((zOff) => (
+              <mesh
+                key={zOff}
+                position={[0, 0.036, zOff]}
+                material={terrainMats.curb}
+                receiveShadow
+              >
+                <boxGeometry args={[6.15, 0.072, 0.18]} />
+              </mesh>
+            ))}
+          </group>
+        ))}
 
-      {/* Crisp dashed white road lane centerlines */}
-      {innerDashes.map((a, idx) => (
-        <mesh
-          key={`in-${idx}`}
-          position={[Math.cos(a) * 8.55, 0.022, Math.sin(a) * 8.55]}
-          rotation={[-Math.PI / 2, 0, -a]}
-          material={terrainMats.lanePaint}
-        >
-          <planeGeometry args={[0.1, 0.96]} />
-        </mesh>
-      ))}
-      {outerDashes.map((a, idx) => (
-        <mesh
-          key={`out-${idx}`}
-          position={[Math.cos(a) * 17.65, 0.022, Math.sin(a) * 17.65]}
-          rotation={[-Math.PI / 2, 0, -a]}
-          material={terrainMats.lanePaint}
-        >
-          <planeGeometry args={[0.1, 1.08]} />
-        </mesh>
-      ))}
+        {/* Bold pedestrian zebra crosswalk stripes around central plaza */}
+        {CROSSWALK_ANGLES.map((a, idx) => (
+          <group key={`cw-${idx}`} rotation={[0, a, 0]}>
+            {[-0.86, -0.43, 0, 0.43, 0.86].map((stripeX) => (
+              <mesh
+                key={stripeX}
+                position={[stripeX, 0.022, 7.65]}
+                rotation={[-Math.PI / 2, 0, 0]}
+                material={terrainMats.lanePaint}
+              >
+                <planeGeometry args={[0.24, 1.05]} />
+              </mesh>
+            ))}
+          </group>
+        ))}
 
-      {/* Realistic branching trees (Oaks, Jacarandas & Layered Cypresses) */}
-      {TREES.map((tree, idx) => (
-        <RealisticTree key={`tree-${idx}`} spec={tree} assets={assets} active={active} />
-      ))}
+        {/* Crisp dashed white road lane centerlines */}
+        {innerDashes.map((a, idx) => (
+          <mesh
+            key={`in-${idx}`}
+            position={[Math.cos(a) * 8.55, 0.022, Math.sin(a) * 8.55]}
+            rotation={[-Math.PI / 2, 0, -a]}
+            material={terrainMats.lanePaint}
+          >
+            <planeGeometry args={[0.1, 0.96]} />
+          </mesh>
+        ))}
+        {outerDashes.map((a, idx) => (
+          <mesh
+            key={`out-${idx}`}
+            position={[Math.cos(a) * 17.65, 0.022, Math.sin(a) * 17.65]}
+            rotation={[-Math.PI / 2, 0, -a]}
+            material={terrainMats.lanePaint}
+          >
+            <planeGeometry args={[0.1, 1.08]} />
+          </mesh>
+        ))}
 
-      {/* Detailed cast-iron gooseneck streetlamps */}
-      {LAMP_SPECS.map((lamp, idx) => (
-        <StreetLamp key={`lamp-${idx}`} pos={lamp.pos} rotY={lamp.rotY} assets={assets} />
-      ))}
+        {/* Detailed cast-iron gooseneck streetlamps */}
+        {LAMP_SPECS.map((lamp, idx) => (
+          <StreetLamp key={`lamp-${idx}`} pos={lamp.pos} rotY={lamp.rotY} assets={assets} />
+        ))}
 
-      {/* Slatted cedar & wrought-iron park benches */}
-      {BENCHES.map((bench, idx) => (
-        <ParkBench key={`bench-${idx}`} pos={bench.pos} rotY={bench.rotY} assets={assets} />
-      ))}
+        {/* Slatted cedar & wrought-iron park benches */}
+        {BENCHES.map((bench, idx) => (
+          <ParkBench key={`bench-${idx}`} pos={bench.pos} rotY={bench.rotY} assets={assets} />
+        ))}
 
-      {/* Sculpted clearcoat miniature parked cars */}
-      {MINI_CARS.map((car, idx) => (
-        <MiniatureCar key={`car-${idx}`} pos={car.pos} rotY={car.rotY} color={car.color} assets={assets} />
-      ))}
+        {/* Sculpted clearcoat miniature parked cars */}
+        {MINI_CARS.map((car, idx) => (
+          <MiniatureCar key={`car-${idx}`} pos={car.pos} rotY={car.rotY} color={car.color} assets={assets} />
+        ))}
+      </group>
     </group>
   );
 }

@@ -69,20 +69,26 @@ export function SteigerTownApp() {
     setModelReady(true);
   }, []);
 
-  // Pre-warm all 16 town PBR textures asynchronously across idle frames on mount
+  // Pre-warm all 16 town PBR textures asynchronously AFTER Neo's model is ready
+  // (starts at 120ms and yields 1 key/frame for zero intro stutter)
   useEffect(() => {
+    if (!modelReady) return;
     let cancelled = false;
-    Promise.resolve(prewarmPBRTextures())
-      .catch((err) => {
-        console.warn('PBR texture prewarm warning:', err);
-      })
-      .finally(() => {
-        if (!cancelled) setTexturesWarm(true);
-      });
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      Promise.resolve(prewarmPBRTextures())
+        .catch((err) => {
+          console.warn('PBR texture prewarm warning:', err);
+        })
+        .finally(() => {
+          if (!cancelled) setTexturesWarm(true);
+        });
+    }, 120);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [modelReady]);
 
   // ~6.25-second Intro Choreography (starts cleanly AFTER neo.glb has loaded)
   useEffect(() => {

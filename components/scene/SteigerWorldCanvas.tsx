@@ -1,8 +1,8 @@
 'use client';
 
-import React, { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Environment, Lightformer, OrbitControls } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import {
@@ -290,50 +290,23 @@ function IntroStage({ introPhase, active, onModelReady }: IntroStageProps) {
 
   return (
     <group name="intro-studio-stage">
-      {/* Offline dark high-tech studio Environment */}
-      <Environment resolution={256} frames={1} environmentIntensity={0.62}>
-        <Lightformer
-          form="rect"
-          intensity={2.2}
-          color="#fff8ee"
-          position={[3, 5.5, 5]}
-          rotation={[0, -0.45, 0]}
-          scale={[8, 7, 1]}
-        />
-        <Lightformer
-          form="rect"
-          intensity={1.6}
-          color="#34d399"
-          position={[-5, 3, -1]}
-          rotation={[0, Math.PI / 2.2, 0]}
-          scale={[7, 6, 1]}
-        />
-        <Lightformer
-          form="ring"
-          intensity={1.15}
-          color="#ffffff"
-          position={[0, 7, -3]}
-          rotation={[Math.PI / 2, 0, 0]}
-          scale={10}
-        />
-      </Environment>
-
       {/* Hero lighting on Neo separating him cleanly from the dark tech lab */}
       <ambientLight intensity={0.42} color="#cbd5e1" />
+      <hemisphereLight args={['#e2e8f0', '#0d131d', 0.85]} />
       <directionalLight
         position={[3.5, 6.2, 5.8]}
-        intensity={2.2}
+        intensity={2.15}
         color="#fff7eb"
         castShadow
-        shadow-mapSize={[1024, 1024]}
+        shadow-mapSize={[512, 512]}
         shadow-camera-left={-4}
         shadow-camera-right={4}
         shadow-camera-top={4}
         shadow-camera-bottom={-4}
         shadow-bias={-0.0004}
       />
-      <directionalLight position={[-2.2, 2.5, 5.2]} intensity={1.05} color="#fff5e6" />
-      <directionalLight position={[0, 3.2, -3.5]} intensity={1.1} color="#34d399" />
+      <directionalLight position={[-2.2, 2.5, 5.2]} intensity={1.1} color="#fff5e6" />
+      <directionalLight position={[0, 3.2, -3.5]} intensity={1.15} color="#34d399" />
 
       {/* Dark high-tech coding lab with servers, desks & Matrix code rain */}
       <IntroTechLab active={active} />
@@ -386,6 +359,7 @@ interface TownStageProps {
   onSelectBuilding: (id: string) => void;
   onHoverBuilding: (id: string | null) => void;
   onSelectNeo: () => void;
+  onTownReady: () => void;
 }
 
 function TownStage({
@@ -400,6 +374,7 @@ function TownStage({
   onSelectBuilding,
   onHoverBuilding,
   onSelectNeo,
+  onTownReady,
 }: TownStageProps) {
   const { camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
@@ -582,6 +557,7 @@ function TownStage({
             overlayRef={overlayRef}
             onSelect={onSelectBuilding}
             onHover={onHoverBuilding}
+            onTownReady={onTownReady}
           />
         </Suspense>
       </SceneErrorBoundary>
@@ -638,21 +614,22 @@ function TownStage({
 interface StageSyncAndPrewarmProps {
   inTown: boolean;
   mountTown: boolean;
+  townReady: boolean;
   isNight: boolean;
   introGroupRef: React.RefObject<THREE.Group | null>;
   townGroupRef: React.RefObject<THREE.Group | null>;
 }
 
 /**
- * Keeps scene.background, scene.fog, and scene.environment cleanly isolated
- * between the dark intro studio and the sunlit/night town while both stages
- * stay resident in GPU memory. Also executes one off-peak gl.compile() and
- * staggered gl.initTexture() uploads during the intro greeting so portal entry
- * has 0ms shader/texture hitch.
+ * Keeps scene.background and scene.fog cleanly isolated between the dark intro
+ * studio and the sunlit/night town while both stages stay resident in GPU memory.
+ * Pre-uploads town textures (2/frame) and kicks off non-blocking gl.compileAsync()
+ * once all 4 progressive town building batches are mounted and merged.
  */
 function StageSyncAndPrewarm({
   inTown,
   mountTown,
+  townReady,
   isNight,
   introGroupRef,
   townGroupRef,
@@ -666,61 +643,47 @@ function StageSyncAndPrewarm({
   const dayHorizon = useMemo(() => new THREE.Color(DAY_HORIZON_HEX), []);
   const nightHorizon = useMemo(() => new THREE.Color(NIGHT_HORIZON_HEX), []);
 
-  const introEnvRef = useRef<THREE.Texture | null>(null);
-  const townEnvRef = useRef<THREE.Texture | null>(null);
-  const precompiledRef = useRef(false);
+  const prewarmedIntroRef = useRef(false);
+  const prewarmedRef = useRef(false);
 
-  // Immediately enforce correct background/fog/environment before paint on mount & stage flip
+  // Lightweight read-only diagnostic hook for Playwright / Chrome benchmarking
+  useEffect(() => {
+    const win = window as unknown as Record<string, unknown>;
+    win.__STEIGER_PERF__ = {
+      getStats: () => ({
+        calls: gl.info.render.calls,
+        triangles: gl.info.render.triangles,
+        geometries: gl.info.memory.geometries,
+        textures: gl.info.memory.textures,
+      }),
+    };
+    return () => {
+      delete win.__STEIGER_PERF__;
+    };
+  }, [gl]);
+
+  // Immediately enforce correct background/fog before paint on mount & stage flip
   useLayoutEffect(() => {
     if (!inTown) {
-      if (mountTown && scene.environment && scene.environment !== introEnvRef.current) {
-        townEnvRef.current = scene.environment;
-      }
       scene.background = introBg;
       scene.fog = introFog;
-      if (introEnvRef.current) {
-        scene.environment = introEnvRef.current;
-      }
     } else {
       const targetColor = isNight ? nightHorizon : dayHorizon;
       townBg.copy(targetColor);
       townFog.color.copy(targetColor);
       scene.background = townBg;
       scene.fog = townFog;
-      if (townEnvRef.current) {
-        scene.environment = townEnvRef.current;
-      }
     }
-  }, [inTown, mountTown, isNight, scene, introBg, introFog, townBg, townFog, dayHorizon, nightHorizon]);
+  }, [inTown, isNight, scene, introBg, introFog, townBg, townFog, dayHorizon, nightHorizon]);
 
-  // Runs AFTER both IntroStage & TownStage useFrames: preserves crisp atmosphere & PMREM isolation
+  // Runs AFTER both IntroStage & TownStage useFrames: preserves crisp atmosphere isolation
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.033);
 
-    if (!mountTown) {
-      if (scene.environment) {
-        introEnvRef.current = scene.environment;
-      }
-      scene.background = introBg;
-      scene.fog = introFog;
-      return;
-    }
-
     if (!inTown) {
-      if (scene.environment && scene.environment !== introEnvRef.current) {
-        townEnvRef.current = scene.environment;
-        if (introEnvRef.current) {
-          scene.environment = introEnvRef.current;
-        }
-      }
       if (scene.background !== introBg) scene.background = introBg;
       if (scene.fog !== introFog) scene.fog = introFog;
     } else {
-      if (townEnvRef.current && scene.environment === introEnvRef.current) {
-        scene.environment = townEnvRef.current;
-      } else if (scene.environment && scene.environment !== introEnvRef.current) {
-        townEnvRef.current = scene.environment;
-      }
       if (scene.background !== townBg) scene.background = townBg;
       if (scene.fog !== townFog) scene.fog = townFog;
 
@@ -731,9 +694,35 @@ function StageSyncAndPrewarm({
     }
   });
 
-  // Off-peak single gl.compile(scene, camera) + staggered VRAM texture upload right after TownStage mounts hidden
+  // Pre-compile hidden IntroStage portal & beam shaders asynchronously before 2.5s
   useEffect(() => {
-    if (!mountTown || inTown || precompiledRef.current) return;
+    if (inTown || prewarmedIntroRef.current) return;
+    if (typeof gl.compileAsync !== 'function') return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      if (prewarmedIntroRef.current) return;
+      const introGroup = introGroupRef.current;
+      if (!introGroup) return;
+
+      prewarmedIntroRef.current = true;
+      // Dummy scene with matching fog & zero children avoids double-counting intro lights
+      // while ensuring shader program keys match real IntroStage rendering.
+      const compileTarget = new THREE.Scene();
+      compileTarget.fog = introFog;
+      compileTarget.environment = scene.environment;
+
+      void gl.compileAsync(introGroup, camera, compileTarget).catch(() => {});
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [inTown, gl, scene, camera, introFog, introGroupRef]);
+
+  // Gentle staggered VRAM texture upload (2 textures/frame) + non-blocking compileAsync
+  // AFTER all 4 progressive TownBuildings batches have mounted and merged.
+  useEffect(() => {
+    if (!mountTown || !townReady || inTown || prewarmedRef.current) return;
 
     let cancelled = false;
     let rafId = 0;
@@ -750,8 +739,8 @@ function StageSyncAndPrewarm({
     const uploadBatch = () => {
       if (cancelled || textureQueue.length === 0) return;
       if (typeof gl.initTexture === 'function') {
-        const batchSize = 2;
-        for (let i = 0; i < batchSize && textureQueue.length > 0; i++) {
+        const count = Math.min(2, textureQueue.length);
+        for (let i = 0; i < count; i++) {
           const tex = textureQueue.shift()!;
           try {
             gl.initTexture(tex);
@@ -765,47 +754,28 @@ function StageSyncAndPrewarm({
       }
     };
 
-    // Wait one animation frame so all TownStage child meshes & materials are committed
+    // Wait one animation frame so the final batch's merged geometry is committed
     rafId = window.requestAnimationFrame(() => {
-      if (cancelled || precompiledRef.current) return;
+      if (cancelled || prewarmedRef.current) return;
       const townGroup = townGroupRef.current;
-      const introGroup = introGroupRef.current;
       if (!townGroup) return;
 
-      precompiledRef.current = true;
+      prewarmedRef.current = true;
 
-      const prevTownVis = townGroup.visible;
-      const prevIntroVis = introGroup ? introGroup.visible : true;
-      const prevEnv = scene.environment;
-      const prevBg = scene.background;
-      const prevFog = scene.fog;
-
-      try {
-        // Three.js gl.compile skips invisible objects; flip synchronously inside rAF before paint
-        townGroup.visible = true;
-        if (introGroup) introGroup.visible = false;
-        if (townEnvRef.current) scene.environment = townEnvRef.current;
-        gl.compile(scene, camera);
-      } catch (err) {
-        console.warn('Town shader precompile skipped:', err);
-      } finally {
-        townGroup.visible = prevTownVis;
-        if (introGroup) introGroup.visible = prevIntroVis;
-        scene.environment = prevEnv;
-        scene.background = prevBg;
-        scene.fog = prevFog;
-      }
-
-      // Queue unique PBR & material textures for staggered GPU upload (2 textures/frame)
+      // Queue unique PBR & material textures for gentle GPU upload (2 textures/frame)
       townGroup.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.material) return;
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const mat of mats) {
-          const m = mat as THREE.MeshStandardMaterial;
+          const m = mat as THREE.MeshLambertMaterial & {
+            bumpMap?: THREE.Texture | null;
+            normalMap?: THREE.Texture | null;
+            emissiveMap?: THREE.Texture | null;
+            alphaMap?: THREE.Texture | null;
+          };
           pushTex(m.map);
           pushTex(m.bumpMap);
-          pushTex(m.roughnessMap);
           pushTex(m.normalMap);
           pushTex(m.emissiveMap);
           pushTex(m.alphaMap);
@@ -815,13 +785,31 @@ function StageSyncAndPrewarm({
       if (textureQueue.length > 0 && !cancelled) {
         rafId = window.requestAnimationFrame(uploadBatch);
       }
+
+      // Kick off parallel background shader compilation for TownStage without rendering a frame.
+      // Temporarily toggle visible = true synchronously so compile()'s traverseVisible() gathers
+      // TownEnvironment's lights into an empty Scene with matching townFog (prevents both
+      // double-counting lights and fog-key mismatches).
+      if (typeof gl.compileAsync === 'function') {
+        const compileTarget = new THREE.Scene();
+        compileTarget.fog = townFog;
+        compileTarget.environment = scene.environment;
+
+        const prevVisible = townGroup.visible;
+        townGroup.visible = true;
+        try {
+          void gl.compileAsync(townGroup, camera, compileTarget).catch(() => {});
+        } finally {
+          townGroup.visible = prevVisible;
+        }
+      }
     });
 
     return () => {
       cancelled = true;
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [mountTown, inTown, gl, scene, camera, introGroupRef, townGroupRef]);
+  }, [mountTown, townReady, inTown, gl, scene, camera, townFog, townGroupRef]);
 
   return null;
 }
@@ -843,6 +831,11 @@ export function SteigerWorldCanvas({
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const introGroupRef = useRef<THREE.Group | null>(null);
   const townGroupRef = useRef<THREE.Group | null>(null);
+  const [townReady, setTownReady] = useState(false);
+
+  const handleTownReady = useCallback(() => {
+    setTownReady(true);
+  }, []);
 
   const inTown = introPhase === 'town';
   const mountTown = texturesWarm || inTown;
@@ -851,9 +844,12 @@ export function SteigerWorldCanvas({
     <div className="relative w-full h-full">
       <Canvas
         shadows="percentage"
-        dpr={[1, 1.5]}
+        dpr={1}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         camera={{ position: [0.16, 1.32, 4.2], fov: DEFAULT_FOV, near: 0.1, far: 180 }}
+        onCreated={({ gl }) => {
+          gl.debug.checkShaderErrors = false;
+        }}
       >
         <group ref={introGroupRef} visible={!inTown}>
           <IntroStage
@@ -877,6 +873,7 @@ export function SteigerWorldCanvas({
               onSelectBuilding={onSelectBuilding}
               onHoverBuilding={onHoverBuilding}
               onSelectNeo={onSelectNeo}
+              onTownReady={handleTownReady}
             />
           </group>
         )}
@@ -884,6 +881,7 @@ export function SteigerWorldCanvas({
         <StageSyncAndPrewarm
           inTown={inTown}
           mountTown={mountTown}
+          townReady={townReady}
           isNight={isNight}
           introGroupRef={introGroupRef}
           townGroupRef={townGroupRef}

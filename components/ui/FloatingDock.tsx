@@ -44,7 +44,7 @@ export function FloatingDock({
 
   return (
     <>
-      {/* Minimal top-left brand wordmark pill */}
+      {/* Minimal top-left brand wordmark */}
       <motion.div
         initial={{ opacity: 0, y: -10 }}
         animate={{ opacity: 1, y: 0 }}
@@ -55,13 +55,16 @@ export function FloatingDock({
           type="button"
           onClick={onOpenHQ ?? onResetView}
           aria-label="Steiger.Online"
-          className={`${glassClass} tactile-press min-h-[44px] px-4 rounded-full flex items-center gap-2 ${textPrimary} ${idleHover} cursor-pointer active:scale-[0.97] transition-[transform,background-color] duration-150 ease-out`}
+          className={`tactile-press min-h-[44px] px-1 rounded-md flex items-center bg-transparent border-0 shadow-none ${textPrimary} hover:opacity-75 cursor-pointer active:scale-[0.97] transition-[transform,opacity] duration-150 ease-out`}
         >
           <span
-            className="w-2 h-2 rounded-full bg-[#0f766e] shrink-0"
-            aria-hidden="true"
-          />
-          <span className="font-display text-[14px] font-semibold tracking-[-0.02em]">
+            className="font-brand text-[18px] sm:text-[20px] font-semibold tracking-[0.03em] leading-none whitespace-nowrap"
+            style={{
+              textShadow: isNight
+                ? '0 2px 14px rgba(0, 0, 0, 0.55)'
+                : '0 1px 10px rgba(255, 255, 255, 0.45)',
+            }}
+          >
             Steiger.Online
           </span>
         </button>

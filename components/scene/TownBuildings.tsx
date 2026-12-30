@@ -1,14 +1,16 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useMemo, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import type { TownBuilding } from '@/lib/townData';
 import { getPBRTextures } from '@/lib/pbrTextures';
+import { mergeStaticHierarchy } from '@/lib/mergeStaticGroup';
 
 const NightModeContext = createContext(false);
 const BuildingLabelContext = createContext('');
+const BuildingMaterialsContext = createContext<SharedMaterials | null>(null);
 
 export interface TownBuildingsProps {
   buildings: TownBuilding[];
@@ -18,6 +20,11 @@ export interface TownBuildingsProps {
   overlayRef: React.RefObject<HTMLDivElement | null>;
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
+  onTownReady?: () => void;
+}
+
+function bumpProps(t: { bumpMap?: THREE.CanvasTexture }, scale: number) {
+  return t.bumpMap ? { bumpMap: t.bumpMap, bumpScale: scale } : {};
 }
 
 interface BuildingMeta {
@@ -94,7 +101,7 @@ function gothicArchGeometry(width: number, height: number, depth: number): THREE
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: false,
-    curveSegments: 14,
+    curveSegments: 8,
   });
   geo.translate(0, 0, -depth / 2);
   geo.computeVertexNormals();
@@ -108,48 +115,60 @@ function velvetRopeGeometry(span: number, sag: number): THREE.TubeGeometry {
     new THREE.Vector3(0, -sag * 2, 0),
     new THREE.Vector3(half, 0, 0),
   );
-  return new THREE.TubeGeometry(curve, 16, 0.022, 8, false);
+  return new THREE.TubeGeometry(curve, 10, 0.022, 6, false);
 }
 
 interface SharedMaterials {
   // Procedural PBR surfaces
-  plinthStone: THREE.MeshStandardMaterial;
-  plinthTrim: THREE.MeshStandardMaterial;
-  brickRed: THREE.MeshStandardMaterial;
-  brickDark: THREE.MeshStandardMaterial;
-  stuccoWarm: THREE.MeshStandardMaterial;
-  stuccoWhite: THREE.MeshStandardMaterial;
-  limestoneAshlar: THREE.MeshStandardMaterial;
-  limestoneDark: THREE.MeshStandardMaterial;
-  woodCedar: THREE.MeshStandardMaterial;
-  woodCedarDark: THREE.MeshStandardMaterial;
-  roofShingles: THREE.MeshStandardMaterial;
-  roofTerracotta: THREE.MeshStandardMaterial;
-  roofThatch: THREE.MeshStandardMaterial;
-  roofMetal: THREE.MeshStandardMaterial;
-  leafFoliage: THREE.MeshStandardMaterial;
+  plinthStone: THREE.MeshLambertMaterial;
+  plinthTrim: THREE.MeshLambertMaterial;
+  brickRed: THREE.MeshLambertMaterial;
+  brickDark: THREE.MeshLambertMaterial;
+  stuccoWarm: THREE.MeshLambertMaterial;
+  stuccoWhite: THREE.MeshLambertMaterial;
+  limestoneAshlar: THREE.MeshLambertMaterial;
+  limestoneDark: THREE.MeshLambertMaterial;
+  woodCedar: THREE.MeshLambertMaterial;
+  woodCedarDark: THREE.MeshLambertMaterial;
+  roofShingles: THREE.MeshLambertMaterial;
+  roofTerracotta: THREE.MeshLambertMaterial;
+  roofThatch: THREE.MeshLambertMaterial;
+  roofMetal: THREE.MeshPhongMaterial;
+  leafFoliage: THREE.MeshLambertMaterial;
   // Architectural trims & metals
-  darkSteel: THREE.MeshStandardMaterial;
-  darkSlate: THREE.MeshStandardMaterial;
-  brass: THREE.MeshStandardMaterial;
-  champagneBrass: THREE.MeshStandardMaterial;
-  chrome: THREE.MeshStandardMaterial;
-  mahogany: THREE.MeshStandardMaterial;
-  stoneTrim: THREE.MeshStandardMaterial;
-  terracottaPot: THREE.MeshStandardMaterial;
-  soilDark: THREE.MeshStandardMaterial;
-  velvetRed: THREE.MeshStandardMaterial;
-  rubberBlack: THREE.MeshStandardMaterial;
+  darkSteel: THREE.MeshPhongMaterial;
+  darkSlate: THREE.MeshLambertMaterial;
+  brass: THREE.MeshPhongMaterial;
+  champagneBrass: THREE.MeshPhongMaterial;
+  chrome: THREE.MeshPhongMaterial;
+  mahogany: THREE.MeshLambertMaterial;
+  stoneTrim: THREE.MeshLambertMaterial;
+  terracottaPot: THREE.MeshLambertMaterial;
+  soilDark: THREE.MeshLambertMaterial;
+  velvetRed: THREE.MeshLambertMaterial;
+  rubberBlack: THREE.MeshLambertMaterial;
   // Glazing & emissives
-  windowGlass: THREE.MeshStandardMaterial;
-  frostedLounge: THREE.MeshStandardMaterial;
-  clearGlass: THREE.MeshStandardMaterial;
-  stainedAmber: THREE.MeshStandardMaterial;
-  stainedBlue: THREE.MeshStandardMaterial;
-  stainedEmerald: THREE.MeshStandardMaterial;
-  screenGlow: THREE.MeshStandardMaterial;
-  sconceGlow: THREE.MeshStandardMaterial;
-  marqueeBulb: THREE.MeshStandardMaterial;
+  windowGlass: THREE.MeshPhongMaterial;
+  frostedLounge: THREE.MeshPhongMaterial;
+  clearGlass: THREE.MeshPhongMaterial;
+  stainedAmber: THREE.MeshPhongMaterial;
+  stainedBlue: THREE.MeshPhongMaterial;
+  stainedEmerald: THREE.MeshPhongMaterial;
+  screenGlow: THREE.MeshLambertMaterial;
+  sconceGlow: THREE.MeshLambertMaterial;
+  marqueeBulb: THREE.MeshLambertMaterial;
+  // Shared cached flat color trim pool (prevents unmerged inline material splits)
+  getColorMat: (
+    color: string,
+    opts?: {
+      roughness?: number;
+      metalness?: number;
+      emissive?: string;
+      emissiveIntensity?: number;
+      toneMapped?: boolean;
+    },
+  ) => THREE.MeshLambertMaterial;
+  disposeColorMats: () => void;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -177,6 +196,7 @@ function FacadeSign({
 }) {
   const isNight = useContext(NightModeContext);
   const contextLabel = useContext(BuildingLabelContext);
+  const sharedMaterials = useContext(BuildingMaterialsContext);
   const resolvedSubtitle = subtitle ?? contextLabel;
   const clampedText = (text.length > 22 ? text.slice(0, 21) + '…' : text).toUpperCase();
   const clampedSub = resolvedSubtitle ? resolvedSubtitle.toUpperCase() : '';
@@ -243,21 +263,22 @@ function FacadeSign({
 
   return (
     <group position={position}>
-      <mesh castShadow receiveShadow>
+      <mesh receiveShadow material={sharedMaterials?.darkSlate}>
         <boxGeometry args={[width + 0.04, height + 0.04, 0.08]} />
-        <meshStandardMaterial color={bgColor} roughness={0.52} metalness={0.28} />
+        {!sharedMaterials && (
+          <meshLambertMaterial color={bgColor} />
+        )}
       </mesh>
-      <mesh position={[0, 0, 0.043]}>
-        <planeGeometry args={[width, height]} />
-        <meshStandardMaterial
-          map={texture}
-          emissiveMap={texture}
-          emissive="#ffffff"
-          emissiveIntensity={isNight ? 0.88 : 0.14}
-          roughness={0.36}
-          metalness={0.08}
-        />
-      </mesh>
+      <group userData={{ noMerge: true }}>
+        <mesh position={[0, 0, 0.043]}>
+          <planeGeometry args={[width, height]} />
+          <meshBasicMaterial
+            map={texture}
+            color={isNight ? '#ffffff' : '#d8dee9'}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
     </group>
   );
 }
@@ -304,16 +325,16 @@ function ArchitecturalWindow({
       </mesh>
 
       {/* Outer perimeter recessed frame rails */}
-      <mesh position={[0, height / 2 - t / 2, 0.022]} material={fm} castShadow>
+      <mesh position={[0, height / 2 - t / 2, 0.022]} material={fm}>
         <boxGeometry args={[width, t, d]} />
       </mesh>
-      <mesh position={[0, -height / 2 + t / 2, 0.022]} material={fm} castShadow>
+      <mesh position={[0, -height / 2 + t / 2, 0.022]} material={fm}>
         <boxGeometry args={[width, t, d]} />
       </mesh>
-      <mesh position={[-width / 2 + t / 2, 0, 0.022]} material={fm} castShadow>
+      <mesh position={[-width / 2 + t / 2, 0, 0.022]} material={fm}>
         <boxGeometry args={[t, height, d]} />
       </mesh>
-      <mesh position={[width / 2 - t / 2, 0, 0.022]} material={fm} castShadow>
+      <mesh position={[width / 2 - t / 2, 0, 0.022]} material={fm}>
         <boxGeometry args={[t, height, d]} />
       </mesh>
 
@@ -352,24 +373,24 @@ function ArchitecturalWindow({
       {arch && (
         <group position={[0, height / 2 - 0.01, 0]}>
           <mesh position={[0, 0, 0.005]} rotation={[Math.PI / 2, 0, 0]} material={gm}>
-            <cylinderGeometry args={[width / 2 - t * 0.7, width / 2 - t * 0.7, 0.025, 16, 1, false, Math.PI / 2, Math.PI]} />
+            <cylinderGeometry args={[width / 2 - t * 0.7, width / 2 - t * 0.7, 0.025, 10, 1, false, Math.PI / 2, Math.PI]} />
           </mesh>
           <mesh position={[0, 0, 0.024]} material={fm}>
-            <torusGeometry args={[width / 2 - t / 2, t * 0.55, 8, 18, Math.PI]} />
+            <torusGeometry args={[width / 2 - t / 2, t * 0.55, 6, 10, Math.PI]} />
           </mesh>
         </group>
       )}
 
       {/* Protruding dressed stone window sill */}
       {sill && (
-        <mesh position={[0, -height / 2 - 0.026, 0.058]} material={m.stoneTrim} castShadow receiveShadow>
+        <mesh position={[0, -height / 2 - 0.026, 0.058]} material={m.stoneTrim} receiveShadow>
           <boxGeometry args={[width + 0.1, 0.056, 0.14]} />
         </mesh>
       )}
 
       {/* Upper stone lintel header */}
       {lintel && !arch && (
-        <mesh position={[0, height / 2 + 0.032, 0.042]} material={m.stoneTrim} castShadow>
+        <mesh position={[0, height / 2 + 0.032, 0.042]} material={m.stoneTrim}>
           <boxGeometry args={[width + 0.08, 0.062, 0.105]} />
         </mesh>
       )}
@@ -414,19 +435,19 @@ function ArchitecturalDoor({
     <group position={position} rotation={rotation}>
       {/* Stone threshold step */}
       {step && (
-        <mesh position={[0, -height / 2 + 0.035, 0.12]} material={m.stoneTrim} receiveShadow castShadow>
+        <mesh position={[0, -height / 2 + 0.035, 0.12]} material={m.stoneTrim} receiveShadow>
           <boxGeometry args={[width + 0.28, 0.07, 0.28]} />
         </mesh>
       )}
 
       {/* Recessed surround jambs & header */}
-      <mesh position={[-width / 2 - 0.045, 0.02, 0.035]} material={frameMat} castShadow>
+      <mesh position={[-width / 2 - 0.045, 0.02, 0.035]} material={frameMat}>
         <boxGeometry args={[0.09, height + 0.04, 0.12]} />
       </mesh>
-      <mesh position={[width / 2 + 0.045, 0.02, 0.035]} material={frameMat} castShadow>
+      <mesh position={[width / 2 + 0.045, 0.02, 0.035]} material={frameMat}>
         <boxGeometry args={[0.09, height + 0.04, 0.12]} />
       </mesh>
-      <mesh position={[0, height / 2 + 0.045, 0.045]} material={frameMat} castShadow>
+      <mesh position={[0, height / 2 + 0.045, 0.045]} material={frameMat}>
         <boxGeometry args={[width + 0.2, 0.1, 0.15]} />
       </mesh>
 
@@ -438,7 +459,7 @@ function ArchitecturalDoor({
       {/* Door leaf(s) */}
       {(double ? [-width / 4, width / 4] : [0]).map((lx, idx) => (
         <group key={idx} position={[lx, 0.01, 0.02]}>
-          <mesh material={leafMat} castShadow>
+          <mesh material={leafMat}>
             <boxGeometry args={[leafW, height - 0.04, 0.045]} />
           </mesh>
           {style === 'glass' ? (
@@ -465,7 +486,7 @@ function ArchitecturalDoor({
             position={[double ? (idx === 0 ? leafW * 0.34 : -leafW * 0.34) : leafW * 0.34, -0.04, 0.048]}
             material={m.brass}
           >
-            <cylinderGeometry args={[0.014, 0.014, 0.18, 8]} />
+            <cylinderGeometry args={[0.014, 0.014, 0.18, 6]} />
           </mesh>
         </group>
       ))}
@@ -478,10 +499,10 @@ function ArchitecturalDoor({
               <boxGeometry args={[0.065, 0.12, 0.04]} />
             </mesh>
             <mesh position={[0, -0.01, 0.045]} material={m.sconceGlow}>
-              <sphereGeometry args={[0.046, 10, 10]} />
+              <sphereGeometry args={[0.046, 6, 6]} />
             </mesh>
             <mesh position={[0, 0.055, 0.045]} material={m.brass}>
-              <cylinderGeometry args={[0.052, 0.022, 0.032, 8]} />
+              <cylinderGeometry args={[0.052, 0.022, 0.032, 6]} />
             </mesh>
           </group>
         ))}
@@ -511,11 +532,11 @@ function PlanterBox({
   return (
     <group position={position}>
       {/* Planter box body */}
-      <mesh position={[0, h / 2, 0]} material={potMat} castShadow receiveShadow>
+      <mesh position={[0, h / 2, 0]} material={potMat} receiveShadow>
         <boxGeometry args={[w, h, d]} />
       </mesh>
       {/* Top lip rim */}
-      <mesh position={[0, h + 0.02, 0]} material={potMat} castShadow receiveShadow>
+      <mesh position={[0, h + 0.02, 0]} material={potMat} receiveShadow>
         <boxGeometry args={[w + 0.06, 0.05, d + 0.06]} />
       </mesh>
       {/* Soil bed */}
@@ -526,43 +547,41 @@ function PlanterBox({
       {topiary ? (
         <group position={[0, h + 0.04, 0]}>
           {/* Woody trunk */}
-          <mesh position={[0, 0.19, 0]} material={m.woodCedarDark} castShadow>
-            <cylinderGeometry args={[0.025, 0.038, 0.38, 8]} />
+          <mesh position={[0, 0.19, 0]} material={m.woodCedarDark}>
+            <cylinderGeometry args={[0.025, 0.038, 0.38, 6]} />
           </mesh>
           {/* Sculpted multi-puff topiary crown */}
-          <mesh position={[0, 0.42, 0]} material={m.leafFoliage} castShadow>
-            <icosahedronGeometry args={[0.18, 1]} />
+          <mesh position={[0, 0.42, 0]} material={m.leafFoliage}>
+            <icosahedronGeometry args={[0.18, 0]} />
           </mesh>
-          <mesh position={[0.06, 0.46, 0.05]} material={m.leafFoliage} castShadow>
-            <sphereGeometry args={[0.11, 10, 10]} />
+          <mesh position={[0.06, 0.46, 0.05]} material={m.leafFoliage}>
+            <sphereGeometry args={[0.11, 6, 6]} />
           </mesh>
-          <mesh position={[-0.07, 0.39, -0.04]} material={m.leafFoliage} castShadow>
-            <sphereGeometry args={[0.105, 10, 10]} />
+          <mesh position={[-0.07, 0.39, -0.04]} material={m.leafFoliage}>
+            <sphereGeometry args={[0.105, 6, 6]} />
           </mesh>
         </group>
       ) : (
         <group position={[0, h + 0.08, 0]}>
           {/* Multi-puff lush boxwood shrub */}
-          <mesh position={[0, 0.09, 0]} material={m.leafFoliage} castShadow>
-            <icosahedronGeometry args={[size === 'sm' ? 0.13 : 0.16, 1]} />
+          <mesh position={[0, 0.09, 0]} material={m.leafFoliage}>
+            <icosahedronGeometry args={[size === 'sm' ? 0.13 : 0.16, 0]} />
           </mesh>
           <mesh
             position={[size === 'wide' ? -0.2 : -0.09, 0.05, 0.04]}
             material={m.leafFoliage}
-            castShadow
           >
-            <sphereGeometry args={[size === 'sm' ? 0.1 : 0.13, 10, 10]} />
+            <sphereGeometry args={[size === 'sm' ? 0.1 : 0.13, 6, 6]} />
           </mesh>
           <mesh
             position={[size === 'wide' ? 0.2 : 0.1, 0.06, -0.04]}
             material={m.leafFoliage}
-            castShadow
           >
-            <sphereGeometry args={[size === 'sm' ? 0.095 : 0.125, 10, 10]} />
+            <sphereGeometry args={[size === 'sm' ? 0.095 : 0.125, 6, 6]} />
           </mesh>
           {size === 'wide' && (
-            <mesh position={[0.02, 0.12, -0.03]} material={m.leafFoliage} castShadow>
-              <sphereGeometry args={[0.14, 10, 10]} />
+            <mesh position={[0.02, 0.12, -0.03]} material={m.leafFoliage}>
+              <sphereGeometry args={[0.14, 6, 6]} />
             </mesh>
           )}
         </group>
@@ -583,22 +602,22 @@ function RooftopHVAC({
   return (
     <group position={position} scale={scale}>
       {/* Steel mounting curb */}
-      <mesh position={[0, 0.04, 0]} material={m.darkSteel} castShadow>
+      <mesh position={[0, 0.04, 0]} material={m.darkSteel}>
         <boxGeometry args={[0.72, 0.08, 0.56]} />
       </mesh>
       {/* Galvanized sheet-metal unit housing */}
-      <mesh position={[0, 0.22, 0]} material={m.chrome} castShadow receiveShadow>
+      <mesh position={[0, 0.22, 0]} material={m.chrome} receiveShadow>
         <boxGeometry args={[0.66, 0.28, 0.5]} />
       </mesh>
       {/* Fan shroud & dark louver grill */}
       <mesh position={[-0.12, 0.37, 0]} material={m.darkSteel}>
-        <cylinderGeometry args={[0.16, 0.17, 0.04, 14]} />
+        <cylinderGeometry args={[0.16, 0.17, 0.04, 8]} />
       </mesh>
       <mesh position={[0.18, 0.37, 0]} material={m.darkSlate}>
         <boxGeometry args={[0.18, 0.03, 0.3]} />
       </mesh>
       {/* Side sheet-metal duct elbow */}
-      <mesh position={[0.42, 0.18, 0]} material={m.chrome} castShadow>
+      <mesh position={[0.42, 0.18, 0]} material={m.chrome}>
         <boxGeometry args={[0.24, 0.16, 0.22]} />
       </mesh>
       <mesh position={[0.49, 0.08, 0]} material={m.chrome}>
@@ -621,17 +640,17 @@ function Chimney({
 }) {
   return (
     <group position={position}>
-      <mesh position={[0, height / 2, 0]} material={brick ? m.brickRed : m.limestoneAshlar} castShadow receiveShadow>
+      <mesh position={[0, height / 2, 0]} material={brick ? m.brickRed : m.limestoneAshlar} receiveShadow>
         <boxGeometry args={[0.48, height, 0.48]} />
       </mesh>
       {/* Corbeled stone cap */}
-      <mesh position={[0, height + 0.05, 0]} material={m.stoneTrim} castShadow>
+      <mesh position={[0, height + 0.05, 0]} material={m.stoneTrim}>
         <boxGeometry args={[0.6, 0.1, 0.6]} />
       </mesh>
       {/* Dual terracotta chimney pots */}
       {[-0.11, 0.11].map((x) => (
-        <mesh key={x} position={[x, height + 0.18, 0]} material={m.terracottaPot} castShadow>
-          <cylinderGeometry args={[0.065, 0.08, 0.18, 10]} />
+        <mesh key={x} position={[x, height + 0.18, 0]} material={m.terracottaPot}>
+          <cylinderGeometry args={[0.065, 0.08, 0.18, 6]} />
         </mesh>
       ))}
     </group>
@@ -660,7 +679,7 @@ function SelectionFrame({
 
   const frameMat = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         color,
         emissive: color,
         emissiveIntensity: 0,
@@ -703,7 +722,7 @@ function SelectionFrame({
   });
 
   return (
-    <group ref={groupRef} position={[0, 0.04, 0]}>
+    <group ref={groupRef} position={[0, 0.04, 0]} visible={active || selected}>
       <mesh position={[0, 0, d / 2 - bar / 2]} rotation={[-Math.PI / 2, 0, 0]} material={frameMat}>
         <planeGeometry args={[w, bar]} />
       </mesh>
@@ -802,25 +821,25 @@ function TownHallModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
   return (
     <group position={[0, 0.18, 0]}>
       {/* Grand stone staircase with stepped risers & balustrades */}
-      <mesh position={[0, 0.055, 1.72]} material={m.limestoneDark} castShadow receiveShadow>
+      <mesh position={[0, 0.055, 1.72]} material={m.limestoneDark} receiveShadow>
         <boxGeometry args={[3.65, 0.11, 0.85]} />
       </mesh>
-      <mesh position={[0, 0.145, 1.56]} material={m.stoneTrim} castShadow receiveShadow>
+      <mesh position={[0, 0.145, 1.56]} material={m.stoneTrim} receiveShadow>
         <boxGeometry args={[3.35, 0.09, 0.62]} />
       </mesh>
-      <mesh position={[0, 0.22, 1.4]} material={m.stoneTrim} castShadow receiveShadow>
+      <mesh position={[0, 0.22, 1.4]} material={m.stoneTrim} receiveShadow>
         <boxGeometry args={[3.1, 0.08, 0.44]} />
       </mesh>
       {[-1.72, 1.72].map((x) => (
         <group key={`bal-${x}`} position={[x, 0, 1.65]}>
-          <mesh position={[0, 0.22, 0]} material={m.stoneTrim} castShadow>
+          <mesh position={[0, 0.22, 0]} material={m.stoneTrim}>
             <boxGeometry args={[0.18, 0.44, 0.72]} />
           </mesh>
-          <mesh position={[0, 0.28, 0.38]} material={m.limestoneDark} castShadow>
+          <mesh position={[0, 0.28, 0.38]} material={m.limestoneDark}>
             <boxGeometry args={[0.24, 0.56, 0.24]} />
           </mesh>
           <mesh position={[0, 0.62, 0.38]} material={m.stoneTrim}>
-            <sphereGeometry args={[0.09, 10, 10]} />
+            <sphereGeometry args={[0.09, 6, 6]} />
           </mesh>
         </group>
       ))}
@@ -830,43 +849,43 @@ function TownHallModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <boxGeometry args={[4.52, 2.74, 2.86]} />
       </mesh>
       {/* Rusticated darker plinth band */}
-      <mesh position={[0, 0.22, -0.22]} material={m.limestoneDark} castShadow receiveShadow>
+      <mesh position={[0, 0.22, -0.22]} material={m.limestoneDark} receiveShadow>
         <boxGeometry args={[4.66, 0.32, 3.0]} />
       </mesh>
       {/* Mid-story belt course */}
-      <mesh position={[0, 1.4, -0.22]} material={m.stoneTrim} castShadow receiveShadow>
+      <mesh position={[0, 1.4, -0.22]} material={m.stoneTrim} receiveShadow>
         <boxGeometry args={[4.68, 0.13, 3.02]} />
       </mesh>
 
       {/* Overhanging slate roof cornice & hipped slate cap */}
-      <mesh position={[0, 2.82, -0.14]} material={m.stoneTrim} castShadow receiveShadow>
+      <mesh position={[0, 2.82, -0.14]} material={m.stoneTrim} receiveShadow>
         <boxGeometry args={[4.88, 0.18, 3.46]} />
       </mesh>
-      <mesh position={[0, 2.94, -0.22]} material={m.roofShingles} castShadow receiveShadow>
+      <mesh position={[0, 2.94, -0.22]} material={m.roofShingles} receiveShadow>
         <boxGeometry args={[4.62, 0.16, 2.96]} />
       </mesh>
 
       {/* Triangular classical pediment + overhanging raking cornice */}
-      <mesh geometry={pedimentGeo} position={[0, 2.9, 1.46]} material={m.limestoneAshlar} castShadow receiveShadow />
-      <mesh position={[-1.18, 3.31, 1.54]} rotation={[0, 0, 0.34]} material={m.stoneTrim} castShadow>
+      <mesh geometry={pedimentGeo} position={[0, 2.9, 1.46]} material={m.limestoneAshlar} receiveShadow />
+      <mesh position={[-1.18, 3.31, 1.54]} rotation={[0, 0, 0.34]} material={m.stoneTrim}>
         <boxGeometry args={[2.56, 0.11, 0.44]} />
       </mesh>
-      <mesh position={[1.18, 3.31, 1.54]} rotation={[0, 0, -0.34]} material={m.stoneTrim} castShadow>
+      <mesh position={[1.18, 3.31, 1.54]} rotation={[0, 0, -0.34]} material={m.stoneTrim}>
         <boxGeometry args={[2.56, 0.11, 0.44]} />
       </mesh>
 
       {/* 4 Fluted Doric Columns with plinth bases & stepped capitals */}
       {[-1.58, -0.62, 0.62, 1.58].map((x) => (
         <group key={x} position={[x, 0.12, 1.44]}>
-          <mesh position={[0, 0.16, 0]} material={m.limestoneDark} castShadow receiveShadow>
+          <mesh position={[0, 0.16, 0]} material={m.limestoneDark} receiveShadow>
             <boxGeometry args={[0.38, 0.18, 0.38]} />
           </mesh>
           <mesh position={[0, 0.28, 0]} material={m.stoneTrim}>
-            <cylinderGeometry args={[0.16, 0.18, 0.08, 12]} />
+            <cylinderGeometry args={[0.16, 0.18, 0.08, 8]} />
           </mesh>
           {/* Main column shaft with subtle fluting ribs */}
-          <mesh position={[0, 1.48, 0]} material={m.stuccoWhite} castShadow receiveShadow>
-            <cylinderGeometry args={[0.125, 0.15, 2.34, 12]} />
+          <mesh position={[0, 1.48, 0]} material={m.stuccoWhite} receiveShadow>
+            <cylinderGeometry args={[0.125, 0.15, 2.34, 8]} />
           </mesh>
           {[0, 1, 2, 3, 4, 5, 6, 7].map((fi) => {
             const ang = (fi / 8) * Math.PI * 2;
@@ -882,16 +901,16 @@ function TownHallModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
           })}
           {/* Doric echinus & abacus capital */}
           <mesh position={[0, 2.66, 0]} material={m.stoneTrim}>
-            <cylinderGeometry args={[0.17, 0.125, 0.08, 12]} />
+            <cylinderGeometry args={[0.17, 0.125, 0.08, 8]} />
           </mesh>
-          <mesh position={[0, 2.74, 0]} material={m.stoneTrim} castShadow>
+          <mesh position={[0, 2.74, 0]} material={m.stoneTrim}>
             <boxGeometry args={[0.38, 0.1, 0.38]} />
           </mesh>
         </group>
       ))}
 
       {/* Entablature beam */}
-      <mesh position={[0, 2.86, 1.3]} material={m.limestoneAshlar} castShadow receiveShadow>
+      <mesh position={[0, 2.86, 1.3]} material={m.limestoneAshlar} receiveShadow>
         <boxGeometry args={[4.3, 0.22, 0.72]} />
       </mesh>
 
@@ -955,7 +974,7 @@ function TownHallModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
             <boxGeometry args={[0.14, 1.42, 0.14]} />
           </mesh>
         ))}
-        <mesh position={[0, 1.5, 0]} material={m.stoneTrim} castShadow>
+        <mesh position={[0, 1.5, 0]} material={m.stoneTrim}>
           <boxGeometry args={[1.64, 0.14, 1.64]} />
         </mesh>
         {/* Slate shingled cupola spire */}
@@ -963,26 +982,25 @@ function TownHallModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
           <coneGeometry args={[1.14, 0.88, 4]} />
         </mesh>
         {/* Brass finial spire */}
-        <mesh position={[0, 2.52, 0]} material={m.brass} castShadow>
-          <cylinderGeometry args={[0.022, 0.048, 0.38, 10]} />
+        <mesh position={[0, 2.52, 0]} material={m.brass}>
+          <cylinderGeometry args={[0.022, 0.048, 0.38, 6]} />
         </mesh>
         <mesh position={[0, 2.46, 0]} material={m.brass}>
-          <sphereGeometry args={[0.068, 10, 10]} />
+          <sphereGeometry args={[0.068, 6, 6]} />
         </mesh>
 
         {/* High-detail circular clock face */}
         <group position={[0, 0.8, 0.73]}>
           <mesh rotation={[Math.PI / 2, 0, 0]} material={m.brass}>
-            <cylinderGeometry args={[0.45, 0.45, 0.06, 28]} />
+            <cylinderGeometry args={[0.45, 0.45, 0.06, 16]} />
           </mesh>
-          <mesh position={[0, 0, 0.033]}>
-            <circleGeometry args={[0.39, 28]} />
-            <meshStandardMaterial
+          <mesh position={[0, 0, 0.033]} userData={{ noMerge: true }}>
+            <circleGeometry args={[0.39, 16]} />
+            <meshLambertMaterial
               map={clockTexture}
               emissiveMap={clockTexture}
               emissive="#fef3c7"
               emissiveIntensity={isNight ? 0.95 : 0.08}
-              roughness={0.35}
             />
           </mesh>
         </group>
@@ -1015,16 +1033,16 @@ function ShopModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <boxGeometry args={[3.76, 1.72, 2.86]} />
       </mesh>
       {/* Stone belt course */}
-      <mesh position={[0, 1.74, -0.15]} material={m.stoneTrim} castShadow receiveShadow>
+      <mesh position={[0, 1.74, -0.15]} material={m.stoneTrim} receiveShadow>
         <boxGeometry args={[3.9, 0.11, 3.0]} />
       </mesh>
       {/* Warm stucco upper frieze */}
-      <mesh position={[0, 2.08, -0.15]} material={m.stuccoWarm} castShadow receiveShadow>
+      <mesh position={[0, 2.08, -0.15]} material={m.stuccoWarm} receiveShadow>
         <boxGeometry args={[3.78, 0.62, 2.88]} />
       </mesh>
 
       {/* Pitched terracotta roof with overhanging eaves & fascia trim */}
-      <mesh geometry={gableGeo} position={[0, 2.38, -0.15]} material={m.stuccoWarm} castShadow />
+      <mesh geometry={gableGeo} position={[0, 2.38, -0.15]} material={m.stuccoWarm} />
       {[-1, 1].map((side) => (
         <group
           key={side}
@@ -1039,25 +1057,23 @@ function ShopModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
           </mesh>
         </group>
       ))}
-      <mesh position={[0, 3.3, -0.15]} material={m.terracottaPot} castShadow>
-        <cylinderGeometry args={[0.09, 0.09, 3.28, 8]} />
+      <mesh position={[0, 3.3, -0.15]} material={m.terracottaPot}>
+        <cylinderGeometry args={[0.09, 0.09, 3.28, 6]} />
       </mesh>
       <Chimney position={[1.25, 2.6, -0.78]} height={0.95} m={m} brick />
 
       {/* Scalloped striped amber-and-cream canvas awning + iron brackets */}
       <group position={[0, 1.56, 1.54]}>
         {[-1.5, -1.0, -0.5, 0, 0.5, 1.0, 1.5].map((x, idx) => {
-          const stripeColor = idx % 2 === 0 ? '#d97706' : '#fef3c7';
+          const stripeMat = m.getColorMat(idx % 2 === 0 ? '#d97706' : '#fef3c7', { roughness: 0.86 });
           return (
             <group key={x} position={[x, 0, 0]}>
-              <mesh rotation={[0.42, 0, 0]} castShadow receiveShadow>
+              <mesh rotation={[0.42, 0, 0]} receiveShadow material={stripeMat}>
                 <boxGeometry args={[0.49, 0.06, 0.78]} />
-                <meshStandardMaterial color={stripeColor} roughness={0.86} />
               </mesh>
               {/* Scalloped front valance tab */}
-              <mesh position={[0, -0.2, 0.36]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-                <cylinderGeometry args={[0.24, 0.24, 0.045, 12, 1, false, -Math.PI / 2, Math.PI]} />
-                <meshStandardMaterial color={stripeColor} roughness={0.86} />
+              <mesh position={[0, -0.2, 0.36]} rotation={[Math.PI / 2, 0, 0]} material={stripeMat}>
+                <cylinderGeometry args={[0.24, 0.24, 0.045, 6, 1, false, -Math.PI / 2, Math.PI]} />
               </mesh>
             </group>
           );
@@ -1089,17 +1105,14 @@ function ShopModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
           <mesh position={[0, -0.08, -0.04]} material={m.woodCedarDark}>
             <boxGeometry args={[0.98, 0.04, 0.1]} />
           </mesh>
-          <mesh position={[-0.26, 0.06, -0.04]}>
+          <mesh position={[-0.26, 0.06, -0.04]} material={m.getColorMat('#b45309', { roughness: 0.68 })}>
             <boxGeometry args={[0.22, 0.24, 0.08]} />
-            <meshStandardMaterial color="#b45309" roughness={0.68} />
           </mesh>
-          <mesh position={[0.06, 0.03, -0.04]}>
+          <mesh position={[0.06, 0.03, -0.04]} material={m.getColorMat('#0f766e', { roughness: 0.68 })}>
             <boxGeometry args={[0.2, 0.18, 0.08]} />
-            <meshStandardMaterial color="#0f766e" roughness={0.68} />
           </mesh>
-          <mesh position={[0.3, -0.3, -0.04]}>
+          <mesh position={[0.3, -0.3, -0.04]} material={m.getColorMat('#475569', { roughness: 0.72 })}>
             <boxGeometry args={[0.26, 0.22, 0.08]} />
-            <meshStandardMaterial color="#475569" roughness={0.72} />
           </mesh>
         </group>
       ))}
@@ -1113,13 +1126,11 @@ function ShopModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
 
       {/* Sculpted rooftop tote-bag sign */}
       <group position={[0, 3.68, 0.45]}>
-        <mesh castShadow>
+        <mesh material={m.getColorMat(b.accentColor, { roughness: 0.46 })}>
           <boxGeometry args={[0.66, 0.7, 0.28]} />
-          <meshStandardMaterial color={b.accentColor} roughness={0.46} />
         </mesh>
-        <mesh position={[0, 0.35, 0]}>
-          <torusGeometry args={[0.17, 0.04, 10, 20, Math.PI]} />
-          <meshStandardMaterial color="#fef3c7" roughness={0.38} metalness={0.22} />
+        <mesh position={[0, 0.35, 0]} material={m.getColorMat('#fef3c7', { roughness: 0.38, metalness: 0.22 })}>
+          <torusGeometry args={[0.17, 0.04, 6, 10, Math.PI]} />
         </mesh>
       </group>
 
@@ -1147,17 +1158,17 @@ function GymModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <boxGeometry args={[3.96, 2.44, 2.94]} />
       </mesh>
       {/* Stone concrete base course */}
-      <mesh position={[0, 0.14, -0.1]} material={m.limestoneDark} castShadow receiveShadow>
+      <mesh position={[0, 0.14, -0.1]} material={m.limestoneDark} receiveShadow>
         <boxGeometry args={[4.08, 0.28, 3.06]} />
       </mesh>
 
       {/* Vertical charcoal steel I-beam pilasters */}
       {[-1.98, -0.78, 0.78, 1.98].map((x) => (
         <group key={x} position={[x, 1.24, 1.36]}>
-          <mesh material={m.darkSteel} castShadow>
+          <mesh material={m.darkSteel}>
             <boxGeometry args={[0.08, 2.48, 0.16]} />
           </mesh>
-          <mesh position={[0, 0, 0.08]} material={m.darkSteel} castShadow>
+          <mesh position={[0, 0, 0.08]} material={m.darkSteel}>
             <boxGeometry args={[0.2, 2.48, 0.045]} />
           </mesh>
         </group>
@@ -1167,14 +1178,14 @@ function GymModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       <mesh position={[0, 2.5, -0.08]} material={m.darkSteel} castShadow receiveShadow>
         <boxGeometry args={[4.22, 0.22, 3.2]} />
       </mesh>
-      <mesh position={[0, 2.58, -0.08]} material={m.roofMetal} castShadow receiveShadow>
+      <mesh position={[0, 2.58, -0.08]} material={m.roofMetal} receiveShadow>
         <boxGeometry args={[3.86, 0.12, 2.86]} />
       </mesh>
       {/* Parapet rim walls */}
-      <mesh position={[0, 2.66, 1.44]} material={m.darkSlate} castShadow>
+      <mesh position={[0, 2.66, 1.44]} material={m.darkSlate}>
         <boxGeometry args={[4.2, 0.16, 0.12]} />
       </mesh>
-      <mesh position={[0, 2.66, -1.6]} material={m.darkSlate} castShadow>
+      <mesh position={[0, 2.66, -1.6]} material={m.darkSlate}>
         <boxGeometry args={[4.2, 0.16, 0.12]} />
       </mesh>
       {/* Rooftop HVAC ducting */}
@@ -1204,27 +1215,23 @@ function GymModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       {/* Hanging red leather heavy bag inside left window */}
       <group position={[-1.36, 1.15, 1.34]}>
         <mesh position={[0, 0.42, 0]} material={m.chrome}>
-          <cylinderGeometry args={[0.018, 0.018, 0.46, 8]} />
+          <cylinderGeometry args={[0.018, 0.018, 0.46, 6]} />
         </mesh>
-        <mesh castShadow>
-          <cylinderGeometry args={[0.14, 0.14, 0.62, 12]} />
-          <meshStandardMaterial color="#b91c1c" roughness={0.44} />
+        <mesh material={m.getColorMat('#b91c1c', { roughness: 0.44 })}>
+          <cylinderGeometry args={[0.14, 0.14, 0.62, 8]} />
         </mesh>
       </group>
       {/* Boxing ring corner posts & ropes inside right window */}
       <group position={[1.36, 0.72, 1.34]}>
-        <mesh position={[-0.32, 0.18, 0]}>
-          <cylinderGeometry args={[0.025, 0.025, 0.56, 8]} />
-          <meshStandardMaterial color="#dc2626" roughness={0.45} />
+        <mesh position={[-0.32, 0.18, 0]} material={m.getColorMat('#dc2626', { roughness: 0.45 })}>
+          <cylinderGeometry args={[0.025, 0.025, 0.56, 6]} />
         </mesh>
-        <mesh position={[0.32, 0.18, 0]}>
-          <cylinderGeometry args={[0.025, 0.025, 0.56, 8]} />
-          <meshStandardMaterial color="#2563eb" roughness={0.45} />
+        <mesh position={[0.32, 0.18, 0]} material={m.getColorMat('#2563eb', { roughness: 0.45 })}>
+          <cylinderGeometry args={[0.025, 0.025, 0.56, 6]} />
         </mesh>
         {[0.08, 0.22, 0.36].map((ry) => (
-          <mesh key={ry} position={[0, ry, 0]}>
+          <mesh key={ry} position={[0, ry, 0]} material={m.getColorMat('#f8fafc', { roughness: 0.6 })}>
             <boxGeometry args={[0.64, 0.022, 0.022]} />
-            <meshStandardMaterial color="#f8fafc" roughness={0.6} />
           </mesh>
         ))}
       </group>
@@ -1246,25 +1253,23 @@ function GymModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         accentColor="#ef4444"
       />
       <group position={[0, 3.38, 0.62]}>
-        <mesh rotation={[0, 0, Math.PI / 2]} material={m.chrome} castShadow>
-          <cylinderGeometry args={[0.042, 0.042, 1.56, 12]} />
+        <mesh rotation={[0, 0, Math.PI / 2]} material={m.chrome}>
+          <cylinderGeometry args={[0.042, 0.042, 1.56, 8]} />
         </mesh>
         {[-0.64, 0.64].map((x) => (
           <group key={x} position={[x, 0, 0]}>
-            <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
-              <cylinderGeometry args={[0.25, 0.25, 0.095, 16]} />
-              <meshStandardMaterial color="#dc2626" roughness={0.42} metalness={0.38} />
+            <mesh rotation={[0, 0, Math.PI / 2]} material={m.getColorMat('#dc2626', { roughness: 0.42, metalness: 0.38 })}>
+              <cylinderGeometry args={[0.25, 0.25, 0.095, 10]} />
             </mesh>
             <mesh
               position={[x > 0 ? -0.1 : 0.1, 0, 0]}
               rotation={[0, 0, Math.PI / 2]}
               material={m.darkSlate}
-              castShadow
             >
-              <cylinderGeometry args={[0.185, 0.185, 0.08, 16]} />
+              <cylinderGeometry args={[0.185, 0.185, 0.08, 10]} />
             </mesh>
             <mesh position={[x > 0 ? 0.08 : -0.08, 0, 0]} rotation={[0, 0, Math.PI / 2]} material={m.chrome}>
-              <cylinderGeometry args={[0.075, 0.075, 0.055, 12]} />
+              <cylinderGeometry args={[0.075, 0.075, 0.055, 8]} />
             </mesh>
           </group>
         ))}
@@ -1297,14 +1302,14 @@ function ChurchModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
   return (
     <group position={[0, 0.18, 0]}>
       {/* Dressed limestone foundation */}
-      <mesh position={[0, 0.16, -0.22]} material={m.limestoneAshlar} castShadow receiveShadow>
+      <mesh position={[0, 0.16, -0.22]} material={m.limestoneAshlar} receiveShadow>
         <boxGeometry args={[3.32, 0.32, 3.36]} />
       </mesh>
       {/* Stone entry steps */}
-      <mesh position={[0, 0.06, 1.98]} material={m.stoneTrim} castShadow receiveShadow>
+      <mesh position={[0, 0.06, 1.98]} material={m.stoneTrim} receiveShadow>
         <boxGeometry args={[2.2, 0.12, 0.66]} />
       </mesh>
-      <mesh position={[0, 0.14, 1.82]} material={m.stoneTrim} castShadow receiveShadow>
+      <mesh position={[0, 0.14, 1.82]} material={m.stoneTrim} receiveShadow>
         <boxGeometry args={[1.9, 0.1, 0.42]} />
       </mesh>
 
@@ -1313,11 +1318,11 @@ function ChurchModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <boxGeometry args={[3.16, 1.96, 3.16]} />
       </mesh>
       {/* Gable end triangles */}
-      <mesh geometry={roofGable} position={[0, 2.15, -0.24]} material={m.stuccoWhite} castShadow />
+      <mesh geometry={roofGable} position={[0, 2.15, -0.24]} material={m.stuccoWhite} />
       {/* Steep pitched shingled roof planes with timber eaves */}
       {[-1, 1].map((side) => (
         <group key={side} position={[side * 0.92, 2.74, -0.24]} rotation={[0, 0, -side * 0.68]}>
-          <mesh material={m.roofShingles} castShadow receiveShadow>
+          <mesh material={m.roofShingles} receiveShadow>
             <boxGeometry args={[2.32, 0.12, 3.58]} />
           </mesh>
           <mesh position={[side * 1.12, -0.04, 0]} material={m.woodCedarDark}>
@@ -1328,17 +1333,16 @@ function ChurchModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
 
       {/* Cross-gable welcoming entry porch */}
       <group position={[0, 0, 1.48]}>
-        <mesh position={[0, 0.94, 0.08]} material={m.stuccoWhite} castShadow receiveShadow>
+        <mesh position={[0, 0.94, 0.08]} material={m.stuccoWhite} receiveShadow>
           <boxGeometry args={[1.64, 1.64, 0.84]} />
         </mesh>
-        <mesh geometry={porchGable} position={[0, 1.76, 0.08]} material={m.stuccoWhite} castShadow />
+        <mesh geometry={porchGable} position={[0, 1.76, 0.08]} material={m.stuccoWhite} />
         {[-1, 1].map((side) => (
           <mesh
             key={side}
             position={[side * 0.54, 2.08, 0.1]}
             rotation={[0, 0, -side * 0.68]}
             material={m.roofShingles}
-            castShadow
           >
             <boxGeometry args={[1.38, 0.1, 1.06]} />
           </mesh>
@@ -1375,10 +1379,10 @@ function ChurchModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         {/* Stained-glass rose roundel above porch */}
         <group position={[0, 2.52, 0.66]}>
           <mesh rotation={[Math.PI / 2, 0, 0]} material={m.darkSteel}>
-            <cylinderGeometry args={[0.36, 0.36, 0.06, 20]} />
+            <cylinderGeometry args={[0.36, 0.36, 0.06, 12]} />
           </mesh>
           <mesh position={[0, 0, 0.025]} rotation={[Math.PI / 2, 0, 0]} material={m.stainedAmber}>
-            <cylinderGeometry args={[0.29, 0.29, 0.03, 18]} />
+            <cylinderGeometry args={[0.29, 0.29, 0.03, 12]} />
           </mesh>
           <mesh position={[0, 0, 0.045]} material={m.darkSteel}>
             <boxGeometry args={[0.04, 0.58, 0.02]} />
@@ -1408,7 +1412,7 @@ function ChurchModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         ))}
 
         {/* Steeple collar cornice & steep shingled spire */}
-        <mesh position={[0, 3.88, 0]} material={m.stoneTrim} castShadow>
+        <mesh position={[0, 3.88, 0]} material={m.stoneTrim}>
           <boxGeometry args={[1.58, 0.14, 1.44]} />
         </mesh>
         <mesh position={[0, 4.62, 0]} rotation={[0, Math.PI / 4, 0]} material={m.roofShingles} castShadow>
@@ -1417,14 +1421,14 @@ function ChurchModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
 
         {/* Beveled brushed-gold 3D Cross crowning the spire */}
         <group position={[0, 5.56, 0]}>
-          <mesh material={m.brass} castShadow>
+          <mesh material={m.brass}>
             <boxGeometry args={[0.1, 0.78, 0.1]} />
           </mesh>
-          <mesh position={[0, 0.14, 0]} material={m.brass} castShadow>
+          <mesh position={[0, 0.14, 0]} material={m.brass}>
             <boxGeometry args={[0.52, 0.1, 0.1]} />
           </mesh>
           <mesh position={[0, -0.38, 0]} material={m.brass}>
-            <cylinderGeometry args={[0.09, 0.12, 0.08, 10]} />
+            <cylinderGeometry args={[0.09, 0.12, 0.08, 6]} />
           </mesh>
         </group>
       </group>
@@ -1438,7 +1442,7 @@ function ChurchModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
               position={[side * 1.59, 0.76, z]}
               rotation={[0, side * Math.PI / 2, 0]}
             >
-              <mesh geometry={gothicFrame} material={m.stoneTrim} castShadow />
+              <mesh geometry={gothicFrame} material={m.stoneTrim} />
               <mesh geometry={gothicPane} position={[0, 0.02, 0.02]} material={stainedMats[idx % 3]} />
               <mesh position={[0, 0.48, 0.048]} material={m.darkSteel}>
                 <boxGeometry args={[0.032, 0.88, 0.022]} />
@@ -1485,24 +1489,23 @@ function UmbrellaTable({
   return (
     <group position={position}>
       {/* Bistro pedestal table */}
-      <mesh position={[0, 0.03, 0]} material={m.darkSteel} castShadow>
-        <cylinderGeometry args={[0.18, 0.22, 0.05, 12]} />
+      <mesh position={[0, 0.03, 0]} material={m.darkSteel}>
+        <cylinderGeometry args={[0.18, 0.22, 0.05, 8]} />
       </mesh>
       <mesh position={[0, 0.26, 0]} material={m.darkSteel}>
-        <cylinderGeometry args={[0.035, 0.035, 0.48, 8]} />
+        <cylinderGeometry args={[0.035, 0.035, 0.48, 6]} />
       </mesh>
-      <mesh position={[0, 0.5, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.36, 0.36, 0.05, 16]} />
-        <meshStandardMaterial color="#f5f0e6" roughness={0.55} />
+      <mesh position={[0, 0.5, 0]} receiveShadow material={m.getColorMat('#f5f0e6', { roughness: 0.55 })}>
+        <cylinderGeometry args={[0.36, 0.36, 0.05, 10]} />
       </mesh>
 
       {/* Two miniature café chairs */}
       {[-0.44, 0.44].map((cx, ci) => (
         <group key={ci} position={[cx, 0, 0]} rotation={[0, ci === 0 ? Math.PI / 2 : -Math.PI / 2, 0]}>
-          <mesh position={[0, 0.28, 0]} material={m.woodCedarDark} castShadow>
+          <mesh position={[0, 0.28, 0]} material={m.woodCedarDark}>
             <boxGeometry args={[0.24, 0.04, 0.24]} />
           </mesh>
-          <mesh position={[0, 0.44, -0.1]} material={m.woodCedarDark} castShadow>
+          <mesh position={[0, 0.44, -0.1]} material={m.woodCedarDark}>
             <boxGeometry args={[0.24, 0.28, 0.04]} />
           </mesh>
           {[
@@ -1520,14 +1523,13 @@ function UmbrellaTable({
 
       {/* Octagonal ribbed fabric café umbrella */}
       <mesh position={[0, 0.94, 0]} material={m.darkSteel}>
-        <cylinderGeometry args={[0.022, 0.022, 0.9, 8]} />
+        <cylinderGeometry args={[0.022, 0.022, 0.9, 6]} />
       </mesh>
-      <mesh position={[0, 1.34, 0]} castShadow>
+      <mesh position={[0, 1.34, 0]} material={m.getColorMat(accentColor, { roughness: 0.78 })}>
         <coneGeometry args={[0.64, 0.27, 8]} />
-        <meshStandardMaterial color={accentColor} roughness={0.78} />
       </mesh>
       <mesh position={[0, 1.49, 0]} material={m.brass}>
-        <sphereGeometry args={[0.036, 8, 8]} />
+        <sphereGeometry args={[0.036, 6, 6]} />
       </mesh>
     </group>
   );
@@ -1537,7 +1539,7 @@ function InternetCafeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
   return (
     <group position={[0, 0.18, 0]}>
       {/* Warm brick lower base */}
-      <mesh position={[0, 0.56, -0.35]} material={m.brickRed} castShadow receiveShadow>
+      <mesh position={[0, 0.56, -0.35]} material={m.brickRed} receiveShadow>
         <boxGeometry args={[4.02, 1.12, 2.54]} />
       </mesh>
       {/* Cedar slat modern café upper body */}
@@ -1546,7 +1548,7 @@ function InternetCafeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       </mesh>
       {/* Architectural vertical cedar feature slats */}
       {[-1.82, -1.64, 1.64, 1.82].map((x) => (
-        <mesh key={x} position={[x, 1.15, 0.95]} material={m.woodCedarDark} castShadow>
+        <mesh key={x} position={[x, 1.15, 0.95]} material={m.woodCedarDark}>
           <boxGeometry args={[0.07, 2.2, 0.08]} />
         </mesh>
       ))}
@@ -1561,7 +1563,7 @@ function InternetCafeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         </mesh>
         {[-1.4, -0.46, 0.46, 1.4].map((lx) => (
           <mesh key={lx} position={[lx, -0.1, 1.32]} material={m.sconceGlow}>
-            <cylinderGeometry args={[0.055, 0.055, 0.02, 10]} />
+            <cylinderGeometry args={[0.055, 0.055, 0.02, 6]} />
           </mesh>
         ))}
       </group>
@@ -1612,7 +1614,7 @@ function InternetCafeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <mesh position={[0, -0.1, 0]} material={m.chrome}>
           <boxGeometry args={[0.12, 0.28, 0.1]} />
         </mesh>
-        <mesh position={[0, 0.18, 0]} material={m.darkSteel} castShadow>
+        <mesh position={[0, 0.18, 0]} material={m.darkSteel}>
           <boxGeometry args={[1.08, 0.68, 0.1]} />
         </mesh>
         <mesh position={[0, 0.18, 0.06]} material={m.screenGlow}>
@@ -1642,7 +1644,7 @@ function InternetCafeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
 
 function ClubModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
   const barRefs = useRef<(THREE.Mesh | null)[]>([]);
-  const marqueeMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const marqueeMatRef = useRef<THREE.MeshLambertMaterial>(null);
   const timeRef = useRef(0);
   const ropeGeo = useMemo(() => velvetRopeGeometry(0.5, 0.09), []);
 
@@ -1671,7 +1673,7 @@ function ClubModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       </mesh>
       {/* Fluted dark slate side panels */}
       {[-1.78, -1.58, -1.38, 1.38, 1.58, 1.78].map((x) => (
-        <mesh key={x} position={[x, 1.18, 1.24]} material={m.darkSlate} castShadow>
+        <mesh key={x} position={[x, 1.18, 1.24]} material={m.darkSlate}>
           <boxGeometry args={[0.1, 2.26, 0.08]} />
         </mesh>
       ))}
@@ -1682,15 +1684,15 @@ function ClubModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       <RooftopHVAC position={[-1.3, 2.47, -0.68]} m={m} scale={0.78} />
 
       {/* Cantilevered dark steel & warm brass VIP canopy */}
-      <mesh position={[0, 1.56, 1.5]} material={m.darkSlate} castShadow receiveShadow>
+      <mesh position={[0, 1.56, 1.5]} material={m.darkSlate} receiveShadow>
         <boxGeometry args={[2.56, 0.14, 0.96]} />
       </mesh>
       <mesh position={[0, 1.56, 1.98]} material={m.brass}>
         <boxGeometry args={[2.58, 0.08, 0.04]} />
       </mesh>
-      <mesh position={[0, 1.48, 1.6]}>
+      <mesh position={[0, 1.48, 1.6]} userData={{ noMerge: true }}>
         <boxGeometry args={[2.32, 0.04, 0.7]} />
-        <meshStandardMaterial
+        <meshLambertMaterial
           ref={marqueeMatRef}
           color={b.accentColor}
           emissive={b.accentColor}
@@ -1721,22 +1723,22 @@ function ClubModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       {/* Brushed-brass stanchions with draped crimson velvet ropes */}
       {[-0.98, -0.48, 0.48, 0.98].map((x) => (
         <group key={x} position={[x, 0, 1.68]}>
-          <mesh position={[0, 0.03, 0]} material={m.brass} castShadow>
-            <cylinderGeometry args={[0.075, 0.085, 0.06, 12]} />
+          <mesh position={[0, 0.03, 0]} material={m.brass}>
+            <cylinderGeometry args={[0.075, 0.085, 0.06, 6]} />
           </mesh>
-          <mesh position={[0, 0.27, 0]} material={m.brass} castShadow>
-            <cylinderGeometry args={[0.024, 0.028, 0.46, 10]} />
+          <mesh position={[0, 0.27, 0]} material={m.brass}>
+            <cylinderGeometry args={[0.024, 0.028, 0.46, 6]} />
           </mesh>
           <mesh position={[0, 0.51, 0]} material={m.brass}>
-            <sphereGeometry args={[0.038, 10, 10]} />
+            <sphereGeometry args={[0.038, 6, 6]} />
           </mesh>
         </group>
       ))}
-      <mesh geometry={ropeGeo} position={[-0.73, 0.43, 1.68]} material={m.velvetRed} castShadow />
-      <mesh geometry={ropeGeo} position={[0.73, 0.43, 1.68]} material={m.velvetRed} castShadow />
+      <mesh geometry={ropeGeo} position={[-0.73, 0.43, 1.68]} material={m.velvetRed} />
+      <mesh geometry={ropeGeo} position={[0.73, 0.43, 1.68]} material={m.velvetRed} />
 
       {/* Animated 3D Equalizer Soundbars on roof parapet */}
-      <group position={[0, 2.47, 0.34]}>
+      <group position={[0, 2.47, 0.34]} userData={{ noMerge: true }}>
         {[-0.9, -0.45, 0, 0.45, 0.9].map((x, idx) => (
           <mesh
             key={x}
@@ -1744,14 +1746,10 @@ function ClubModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
               barRefs.current[idx] = el;
             }}
             position={[x, 0.33, 0]}
-            castShadow
           >
             <boxGeometry args={[0.26, 0.66, 0.22]} />
-            <meshStandardMaterial
+            <meshBasicMaterial
               color={idx % 2 === 0 ? '#10b981' : '#f59e0b'}
-              emissive={idx % 2 === 0 ? '#10b981' : '#f59e0b'}
-              emissiveIntensity={0.95}
-              roughness={0.32}
               toneMapped={false}
             />
           </mesh>
@@ -1779,7 +1777,7 @@ function AccommodationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
   return (
     <group position={[0, 0.18, 0]}>
       {/* Ground floor brick masonry base */}
-      <mesh position={[0, 0.66, -0.15]} material={m.brickRed} castShadow receiveShadow>
+      <mesh position={[0, 0.66, -0.15]} material={m.brickRed} receiveShadow>
         <boxGeometry args={[4.08, 1.32, 2.86]} />
       </mesh>
       {/* Upper 2-story warm stucco contemporary residence */}
@@ -1787,7 +1785,7 @@ function AccommodationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <boxGeometry args={[4.06, 2.56, 2.84]} />
       </mesh>
       {/* Brick vertical accent band */}
-      <mesh position={[0, 2.58, -0.15]} material={m.brickRed} castShadow receiveShadow>
+      <mesh position={[0, 2.58, -0.15]} material={m.brickRed} receiveShadow>
         <boxGeometry args={[1.18, 2.56, 2.9]} />
       </mesh>
 
@@ -1800,7 +1798,7 @@ function AccommodationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       </mesh>
 
       {/* Ground floor glass lobby canopy + framed double doors */}
-      <mesh position={[0, 1.28, 1.56]} material={m.darkSteel} castShadow>
+      <mesh position={[0, 1.28, 1.56]} material={m.darkSteel}>
         <boxGeometry args={[1.54, 0.1, 0.56]} />
       </mesh>
       <ArchitecturalDoor position={[0, 0.62, 1.3]} width={1.04} height={1.16} m={m} double style="glass" />
@@ -1809,7 +1807,7 @@ function AccommodationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       {[1.58, 2.78].map((y, floor) =>
         [-1.18, 1.18].map((x, col) => (
           <group key={`${floor}-${col}`} position={[x, y, 1.56]}>
-            <mesh material={m.stoneTrim} castShadow receiveShadow>
+            <mesh material={m.stoneTrim} receiveShadow>
               <boxGeometry args={[1.44, 0.12, 0.62]} />
             </mesh>
             {/* Glass railing */}
@@ -1821,17 +1819,17 @@ function AccommodationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
             </mesh>
             {/* Cedar vertical privacy slat screens */}
             {[-0.64, -0.54, 0.54, 0.64].map((sx, si) => (
-              <mesh key={si} position={[sx, 0.54, -0.14]} material={m.woodCedarDark} castShadow>
+              <mesh key={si} position={[sx, 0.54, -0.14]} material={m.woodCedarDark}>
                 <boxGeometry args={[0.04, 0.96, 0.22]} />
               </mesh>
             ))}
             {/* Miniature potted balcony plant */}
             <group position={[col === 0 ? -0.44 : 0.44, 0.08, 0.12]}>
               <mesh position={[0, 0.08, 0]} material={m.terracottaPot}>
-                <cylinderGeometry args={[0.07, 0.055, 0.14, 8]} />
+                <cylinderGeometry args={[0.07, 0.055, 0.14, 6]} />
               </mesh>
               <mesh position={[0, 0.2, 0]} material={m.leafFoliage}>
-                <sphereGeometry args={[0.1, 8, 8]} />
+                <sphereGeometry args={[0.1, 6, 6]} />
               </mesh>
             </group>
           </group>
@@ -1867,20 +1865,19 @@ function AccommodationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
             <boxGeometry args={[0.06, 0.34, 0.06]} />
           </mesh>
         ))}
-        <mesh position={[0, 0.26, 0]} material={m.darkSlate} castShadow>
-          <cylinderGeometry args={[0.38, 0.38, 0.58, 16]} />
+        <mesh position={[0, 0.26, 0]} material={m.darkSlate}>
+          <cylinderGeometry args={[0.38, 0.38, 0.58, 10]} />
         </mesh>
         <mesh position={[0, 0.57, 0]} material={m.darkSteel}>
-          <cylinderGeometry args={[0.12, 0.14, 0.06, 12]} />
+          <cylinderGeometry args={[0.12, 0.14, 0.06, 8]} />
         </mesh>
       </group>
 
       {/* Rooftop solar panel arrays */}
       {[0.35, 1.24].map((x) => (
         <group key={x} position={[x, 4.14, -0.22]}>
-          <mesh rotation={[-0.36, 0, 0]} castShadow>
+          <mesh rotation={[-0.36, 0, 0]} material={m.getColorMat('#1e3a5f', { roughness: 0.28, metalness: 0.62 })}>
             <boxGeometry args={[0.74, 0.05, 0.94]} />
-            <meshStandardMaterial color="#1e3a5f" roughness={0.28} metalness={0.62} />
           </mesh>
           <mesh position={[0, -0.12, -0.22]} material={m.darkSteel}>
             <boxGeometry args={[0.06, 0.24, 0.06]} />
@@ -1947,7 +1944,7 @@ function FuelStationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       <mesh position={[-0.45, 0.94, -1.16]} material={m.stuccoWhite} castShadow receiveShadow>
         <boxGeometry args={[2.9, 1.88, 1.38]} />
       </mesh>
-      <mesh position={[-0.45, 1.92, -1.16]} material={m.darkSlate} castShadow>
+      <mesh position={[-0.45, 1.92, -1.16]} material={m.darkSlate}>
         <boxGeometry args={[3.06, 0.12, 1.54]} />
       </mesh>
       <RooftopHVAC position={[-1.22, 1.98, -1.24]} m={m} scale={0.62} />
@@ -1958,9 +1955,8 @@ function FuelStationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       <mesh position={[-0.25, 2.3, 0.56]} material={m.roofMetal} castShadow receiveShadow>
         <boxGeometry args={[4.02, 0.28, 2.42]} />
       </mesh>
-      <mesh position={[-0.25, 2.3, 1.78]}>
+      <mesh position={[-0.25, 2.3, 1.78]} material={m.getColorMat('#d97706', { roughness: 0.44 })}>
         <boxGeometry args={[4.06, 0.16, 0.06]} />
-        <meshStandardMaterial color="#d97706" roughness={0.44} />
       </mesh>
       {/* Ribbed soffit beams & overhead canopy downlights */}
       {[-1.7, -0.95, -0.25, 0.45, 1.2].map((rx) => (
@@ -1977,7 +1973,7 @@ function FuelStationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       {/* 2 Clad structural canopy columns */}
       {[-1.35, 0.85].map((x) => (
         <group key={x} position={[x, 0, 0.56]}>
-          <mesh position={[0, 1.12, 0]} material={m.stuccoWhite} castShadow>
+          <mesh position={[0, 1.12, 0]} material={m.stuccoWhite}>
             <boxGeometry args={[0.24, 2.2, 0.24]} />
           </mesh>
           <mesh position={[0, 0.32, 0]} material={m.darkSteel}>
@@ -1989,34 +1985,31 @@ function FuelStationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       {/* 2 Raised concrete pump islands with detailed fuel dispensers & rubber hose loops */}
       {[-1.35, 0.85].map((x) => (
         <group key={`isl-${x}`} position={[x, 0, 0.56]}>
-          <mesh position={[0, 0.06, 0]} material={m.plinthStone} receiveShadow castShadow>
+          <mesh position={[0, 0.06, 0]} material={m.plinthStone} receiveShadow>
             <boxGeometry args={[1.02, 0.12, 0.68]} />
           </mesh>
           {/* Yellow bumper safety rails */}
           {[-0.48, 0.48].map((bx) => (
-            <mesh key={bx} position={[bx, 0.14, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.028, 0.028, 0.58, 8]} />
-              <meshStandardMaterial color="#f59e0b" roughness={0.45} />
+            <mesh key={bx} position={[bx, 0.14, 0]} rotation={[Math.PI / 2, 0, 0]} material={m.getColorMat('#f59e0b', { roughness: 0.45 })}>
+              <cylinderGeometry args={[0.028, 0.028, 0.58, 6]} />
             </mesh>
           ))}
           {/* Fuel dispenser cabinet */}
-          <mesh position={[0, 0.56, 0.22]} material={m.stuccoWhite} castShadow>
+          <mesh position={[0, 0.56, 0.22]} material={m.stuccoWhite}>
             <boxGeometry args={[0.46, 0.88, 0.3]} />
           </mesh>
-          <mesh position={[0, 0.96, 0.22]}>
+          <mesh position={[0, 0.96, 0.22]} material={m.getColorMat('#0e7490', { roughness: 0.45 })}>
             <boxGeometry args={[0.48, 0.1, 0.32]} />
-            <meshStandardMaterial color="#0e7490" roughness={0.45} />
           </mesh>
-          <mesh position={[0, 0.72, 0.38]}>
+          <mesh position={[0, 0.72, 0.38]} material={m.getColorMat('#059669', { emissive: '#10b981', emissiveIntensity: 0.65 })}>
             <boxGeometry args={[0.32, 0.24, 0.02]} />
-            <meshStandardMaterial color="#059669" emissive="#10b981" emissiveIntensity={0.65} />
           </mesh>
           {/* Rubber hose loops hanging along side of dispenser */}
           <mesh position={[-0.26, 0.56, 0.22]} rotation={[0, 0, Math.PI - 0.18]} material={m.rubberBlack}>
-            <torusGeometry args={[0.16, 0.02, 6, 14, Math.PI]} />
+            <torusGeometry args={[0.16, 0.02, 6, 10, Math.PI]} />
           </mesh>
           <mesh position={[0.26, 0.56, 0.22]} rotation={[0, 0, Math.PI + 0.18]} material={m.rubberBlack}>
-            <torusGeometry args={[0.16, 0.02, 6, 14, Math.PI]} />
+            <torusGeometry args={[0.16, 0.02, 6, 10, Math.PI]} />
           </mesh>
         </group>
       ))}
@@ -2026,14 +2019,13 @@ function FuelStationModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <mesh position={[0, 1.54, 0]} material={m.darkSlate} castShadow>
           <boxGeometry args={[0.68, 3.08, 0.24]} />
         </mesh>
-        <mesh position={[0, 1.48, 0.125]}>
+        <mesh position={[0, 1.48, 0.125]} userData={{ noMerge: true }}>
           <planeGeometry args={[0.58, 1.24]} />
-          <meshStandardMaterial
+          <meshLambertMaterial
             map={priceTexture}
             emissiveMap={priceTexture}
             emissive="#ffffff"
             emissiveIntensity={0.78}
-            roughness={0.35}
           />
         </mesh>
       </group>
@@ -2062,12 +2054,12 @@ function LodgeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <boxGeometry args={[3.76, 1.24, 2.54]} />
       </mesh>
       {/* Cedar timber upper cladding */}
-      <mesh position={[0, 1.62, -0.3]} material={m.woodCedar} castShadow receiveShadow>
+      <mesh position={[0, 1.62, -0.3]} material={m.woodCedar} receiveShadow>
         <boxGeometry args={[3.74, 0.82, 2.52]} />
       </mesh>
 
       {/* Elevated wooden wrap-around veranda deck */}
-      <mesh position={[0, 0.12, 1.26]} material={m.woodCedarDark} receiveShadow castShadow>
+      <mesh position={[0, 0.12, 1.26]} material={m.woodCedarDark} receiveShadow>
         <boxGeometry args={[4.02, 0.24, 0.98]} />
       </mesh>
       <mesh position={[0, 0.05, 1.84]} material={m.woodCedarDark} receiveShadow>
@@ -2077,8 +2069,8 @@ function LodgeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       {/* Veranda timber posts & horizontal balustrades */}
       {[-1.76, -0.66, 0.66, 1.76].map((x) => (
         <group key={x} position={[x, 0, 1.62]}>
-          <mesh position={[0, 1.04, 0]} material={m.woodCedarDark} castShadow>
-            <cylinderGeometry args={[0.062, 0.074, 1.68, 8]} />
+          <mesh position={[0, 1.04, 0]} material={m.woodCedarDark}>
+            <cylinderGeometry args={[0.062, 0.074, 1.68, 6]} />
           </mesh>
           <mesh position={[0, 0.24, 0]} material={m.limestoneDark}>
             <boxGeometry args={[0.2, 0.16, 0.2]} />
@@ -2101,7 +2093,7 @@ function LodgeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <coneGeometry args={[3.56, 1.56, 4]} />
       </mesh>
       <mesh position={[0, 3.44, 0.14]} material={m.woodCedarDark}>
-        <cylinderGeometry args={[0.14, 0.28, 0.22, 8]} />
+        <cylinderGeometry args={[0.14, 0.28, 0.22, 6]} />
       </mesh>
       {[-1.4, -0.7, 0, 0.7, 1.4].map((rx) => (
         <mesh key={rx} position={[rx, 1.9, 1.72]} rotation={[0.42, 0, 0]} material={m.woodCedarDark}>
@@ -2120,7 +2112,7 @@ function LodgeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       {/* Warm safari wall lantern globes on veranda */}
       {[-0.66, 0.66].map((lx) => (
         <mesh key={lx} position={[lx, 1.58, 1.62]} material={m.sconceGlow}>
-          <sphereGeometry args={[0.085, 10, 10]} />
+          <sphereGeometry args={[0.085, 6, 6]} />
         </mesh>
       ))}
 
@@ -2153,7 +2145,7 @@ function EventHallModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <boxGeometry args={[4.26, 2.4, 2.8]} />
       </mesh>
       {/* Stone entrance step terrace */}
-      <mesh position={[0, 0.06, 1.48]} material={m.stoneTrim} castShadow receiveShadow>
+      <mesh position={[0, 0.06, 1.48]} material={m.stoneTrim} receiveShadow>
         <boxGeometry args={[3.95, 0.12, 0.68]} />
       </mesh>
 
@@ -2165,7 +2157,7 @@ function EventHallModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <boxGeometry args={[4.5, 0.07, 0.05]} />
       </mesh>
       {/* Rooftop skylight lantern */}
-      <mesh position={[0, 2.66, -0.25]} material={m.champagneBrass} castShadow>
+      <mesh position={[0, 2.66, -0.25]} material={m.champagneBrass}>
         <boxGeometry args={[2.1, 0.22, 1.2]} />
       </mesh>
       <mesh position={[0, 2.78, -0.25]} material={m.windowGlass}>
@@ -2174,13 +2166,13 @@ function EventHallModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
 
       {/* Fluted pilasters framing entrance bays */}
       {[-1.78, -0.6, 0.6, 1.78].map((x) => (
-        <mesh key={x} position={[x, 1.2, 1.27]} material={m.stoneTrim} castShadow>
+        <mesh key={x} position={[x, 1.2, 1.27]} material={m.stoneTrim}>
           <boxGeometry args={[0.18, 2.28, 0.14]} />
         </mesh>
       ))}
 
       {/* Sculpted arrival canopy with brass trim */}
-      <mesh position={[0, 1.76, 1.54]} material={m.stuccoWhite} castShadow>
+      <mesh position={[0, 1.76, 1.54]} material={m.stuccoWhite}>
         <boxGeometry args={[3.68, 0.1, 0.68]} />
       </mesh>
       <mesh position={[0, 1.76, 1.88]} material={m.champagneBrass}>
@@ -2205,11 +2197,11 @@ function EventHallModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       {/* Warm illuminated pathway bollards */}
       {[-1.58, -0.58, 0.58, 1.58].map((x) => (
         <group key={x} position={[x, 0, 1.74]}>
-          <mesh position={[0, 0.22, 0]} material={m.darkSteel} castShadow>
-            <cylinderGeometry args={[0.044, 0.055, 0.44, 10]} />
+          <mesh position={[0, 0.22, 0]} material={m.darkSteel}>
+            <cylinderGeometry args={[0.044, 0.055, 0.44, 6]} />
           </mesh>
           <mesh position={[0, 0.47, 0]} material={m.sconceGlow}>
-            <sphereGeometry args={[0.064, 10, 10]} />
+            <sphereGeometry args={[0.064, 6, 6]} />
           </mesh>
         </group>
       ))}
@@ -2238,7 +2230,7 @@ function SoundStudioModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
   return (
     <group position={[0, 0.18, 0]}>
       {/* Dark concrete acoustic base */}
-      <mesh position={[0, 0.34, -0.1]} material={m.limestoneDark} castShadow receiveShadow>
+      <mesh position={[0, 0.34, -0.1]} material={m.limestoneDark} receiveShadow>
         <boxGeometry args={[3.8, 0.68, 2.78]} />
       </mesh>
       {/* Cedar horizontal acoustic slat upper studio */}
@@ -2248,10 +2240,10 @@ function SoundStudioModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       {/* Horizontal raised acoustic wood fins on front */}
       {[0.88, 1.12, 1.36, 1.6, 1.84].map((fy) => (
         <React.Fragment key={fy}>
-          <mesh position={[-1.4, fy, 1.29]} material={m.woodCedarDark} castShadow>
+          <mesh position={[-1.4, fy, 1.29]} material={m.woodCedarDark}>
             <boxGeometry args={[0.78, 0.06, 0.08]} />
           </mesh>
-          <mesh position={[1.4, fy, 1.29]} material={m.woodCedarDark} castShadow>
+          <mesh position={[1.4, fy, 1.29]} material={m.woodCedarDark}>
             <boxGeometry args={[0.78, 0.06, 0.08]} />
           </mesh>
         </React.Fragment>
@@ -2294,13 +2286,11 @@ function SoundStudioModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
 
       {/* Sculpted rooftop vinyl record & soundwave crest */}
       <group position={[0.12, 3.08, 0.28]}>
-        <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.58, 0.58, 0.09, 28]} />
-          <meshStandardMaterial color="#18181b" roughness={0.28} metalness={0.42} />
+        <mesh rotation={[Math.PI / 2, 0, 0]} material={m.getColorMat('#18181b', { roughness: 0.28, metalness: 0.42 })}>
+          <cylinderGeometry args={[0.58, 0.58, 0.09, 16]} />
         </mesh>
-        <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.05]}>
-          <cylinderGeometry args={[0.21, 0.21, 0.02, 20]} />
-          <meshStandardMaterial color={b.accentColor} roughness={0.38} />
+        <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.05]} material={m.getColorMat(b.accentColor, { roughness: 0.38 })}>
+          <cylinderGeometry args={[0.21, 0.21, 0.02, 12]} />
         </mesh>
         {[-0.78, 0.78].map((wx, wi) => (
           <mesh
@@ -2309,7 +2299,7 @@ function SoundStudioModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
             rotation={[0, 0, wi === 0 ? Math.PI / 2 : -Math.PI / 2]}
             material={m.brass}
           >
-            <torusGeometry args={[0.24, 0.032, 8, 16, Math.PI]} />
+            <torusGeometry args={[0.24, 0.032, 6, 10, Math.PI]} />
           </mesh>
         ))}
       </group>
@@ -2337,7 +2327,7 @@ function FinanceOfficeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
   return (
     <group position={[0, 0.18, 0]}>
       {/* Rusticated darker limestone base */}
-      <mesh position={[0, 0.3, -0.1]} material={m.limestoneDark} castShadow receiveShadow>
+      <mesh position={[0, 0.3, -0.1]} material={m.limestoneDark} receiveShadow>
         <boxGeometry args={[4.08, 0.6, 2.86]} />
       </mesh>
       {/* Dressed limestone neoclassical bank body */}
@@ -2348,16 +2338,16 @@ function FinanceOfficeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       <mesh position={[0, 2.66, -0.06]} material={m.stoneTrim} castShadow receiveShadow>
         <boxGeometry args={[4.28, 0.18, 3.06]} />
       </mesh>
-      <mesh position={[0, 2.76, -0.1]} material={m.roofShingles} castShadow>
+      <mesh position={[0, 2.76, -0.1]} material={m.roofShingles}>
         <boxGeometry args={[3.94, 0.12, 2.72]} />
       </mesh>
       {/* Crisp entablature pediment */}
-      <mesh geometry={pedimentGeo} position={[0, 2.74, 1.26]} material={m.limestoneAshlar} castShadow />
+      <mesh geometry={pedimentGeo} position={[0, 2.74, 1.26]} material={m.limestoneAshlar} />
 
       {/* 4 Fluted stone pilasters with bases & capitals */}
       {[-1.58, -0.58, 0.58, 1.58].map((x) => (
         <group key={x} position={[x, 1.32, 1.3]}>
-          <mesh material={m.stoneTrim} castShadow receiveShadow>
+          <mesh material={m.stoneTrim} receiveShadow>
             <boxGeometry args={[0.26, 2.48, 0.14]} />
           </mesh>
           <mesh position={[0, -1.2, 0.02]} material={m.limestoneDark}>
@@ -2374,11 +2364,11 @@ function FinanceOfficeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
 
       {/* Brushed-brass circular coin/emblem crest above entry */}
       <group position={[0, 1.78, 1.32]}>
-        <mesh rotation={[Math.PI / 2, 0, 0]} material={m.brass} castShadow>
-          <cylinderGeometry args={[0.3, 0.3, 0.07, 24]} />
+        <mesh rotation={[Math.PI / 2, 0, 0]} material={m.brass}>
+          <cylinderGeometry args={[0.3, 0.3, 0.07, 16]} />
         </mesh>
         <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.04]} material={m.champagneBrass}>
-          <cylinderGeometry args={[0.2, 0.2, 0.02, 20]} />
+          <cylinderGeometry args={[0.2, 0.2, 0.02, 12]} />
         </mesh>
       </group>
 
@@ -2427,18 +2417,19 @@ function ArcadeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         <mesh material={m.roofMetal} castShadow receiveShadow>
           <boxGeometry args={[4.18, 0.22, 3.2]} />
         </mesh>
-        <mesh position={[0, -0.1, 1.56]}>
+        <mesh
+          position={[0, -0.1, 1.56]}
+          material={m.getColorMat(b.accentColor, {
+            emissive: b.accentColor,
+            emissiveIntensity: 0.9,
+            toneMapped: false,
+          })}
+        >
           <boxGeometry args={[3.96, 0.09, 0.08]} />
-          <meshStandardMaterial
-            color={b.accentColor}
-            emissive={b.accentColor}
-            emissiveIntensity={0.9}
-            toneMapped={false}
-          />
         </mesh>
         {[-1.6, -1.2, -0.8, -0.4, 0, 0.4, 0.8, 1.2, 1.6].map((bx) => (
           <mesh key={bx} position={[bx, -0.16, 1.58]} material={m.marqueeBulb}>
-            <sphereGeometry args={[0.048, 8, 8]} />
+            <sphereGeometry args={[0.048, 6, 6]} />
           </mesh>
         ))}
       </group>
@@ -2484,31 +2475,34 @@ function ArcadeModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
 
       {/* Sculpted 3D retro arcade gamepad + joystick sign on top */}
       <group position={[0, 2.94, 0.36]}>
-        <mesh material={m.darkSlate} castShadow>
+        <mesh material={m.darkSlate}>
           <boxGeometry args={[1.22, 0.56, 0.18]} />
         </mesh>
-        <mesh position={[-0.32, 0, 0.1]}>
+        <mesh position={[-0.32, 0, 0.1]} material={m.getColorMat('#e2e8f0', { roughness: 0.45 })}>
           <boxGeometry args={[0.25, 0.08, 0.05]} />
-          <meshStandardMaterial color="#e2e8f0" roughness={0.45} />
         </mesh>
-        <mesh position={[-0.32, 0, 0.1]}>
+        <mesh position={[-0.32, 0, 0.1]} material={m.getColorMat('#e2e8f0', { roughness: 0.45 })}>
           <boxGeometry args={[0.08, 0.25, 0.05]} />
-          <meshStandardMaterial color="#e2e8f0" roughness={0.45} />
         </mesh>
-        <mesh position={[0.26, 0.07, 0.1]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.068, 0.068, 0.05, 12]} />
-          <meshStandardMaterial color="#22c55e" emissive="#22c55e" emissiveIntensity={0.55} />
+        <mesh
+          position={[0.26, 0.07, 0.1]}
+          rotation={[Math.PI / 2, 0, 0]}
+          material={m.getColorMat('#22c55e', { emissive: '#22c55e', emissiveIntensity: 0.55 })}
+        >
+          <cylinderGeometry args={[0.068, 0.068, 0.05, 8]} />
         </mesh>
-        <mesh position={[0.42, -0.06, 0.1]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.068, 0.068, 0.05, 12]} />
-          <meshStandardMaterial color="#f59e0b" emissive="#f59e0b" emissiveIntensity={0.55} />
+        <mesh
+          position={[0.42, -0.06, 0.1]}
+          rotation={[Math.PI / 2, 0, 0]}
+          material={m.getColorMat('#f59e0b', { emissive: '#f59e0b', emissiveIntensity: 0.55 })}
+        >
+          <cylinderGeometry args={[0.068, 0.068, 0.05, 8]} />
         </mesh>
         <mesh position={[0, 0.36, 0]} material={m.chrome}>
-          <cylinderGeometry args={[0.03, 0.03, 0.24, 8]} />
+          <cylinderGeometry args={[0.03, 0.03, 0.24, 6]} />
         </mesh>
-        <mesh position={[0, 0.5, 0]} castShadow>
-          <sphereGeometry args={[0.115, 12, 12]} />
-          <meshStandardMaterial color="#ef4444" roughness={0.28} />
+        <mesh position={[0, 0.5, 0]} material={m.getColorMat('#ef4444', { roughness: 0.28 })}>
+          <sphereGeometry args={[0.115, 8, 8]} />
         </mesh>
       </group>
 
@@ -2537,7 +2531,7 @@ function PrintHouseModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       </mesh>
       {/* Vertical dark steel corner frames */}
       {[-1.88, 1.88].map((x) => (
-        <mesh key={x} position={[x, 1.14, 1.24]} material={m.darkSteel} castShadow>
+        <mesh key={x} position={[x, 1.14, 1.24]} material={m.darkSteel}>
           <boxGeometry args={[0.12, 2.28, 0.12]} />
         </mesh>
       ))}
@@ -2548,7 +2542,7 @@ function PrintHouseModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
           key={i}
           position={[i * 0.14 - 0.14, 2.34 + i * 0.13, -0.08 + i * 0.06]}
           material={i === 2 ? m.stuccoWhite : m.stoneTrim}
-          castShadow
+          castShadow={i === 2}
           receiveShadow
         >
           <boxGeometry args={[3.96 - i * 0.1, 0.09, 2.9 - i * 0.1]} />
@@ -2557,7 +2551,7 @@ function PrintHouseModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
 
       {/* Pitched glass skylight roof with dark steel mullions */}
       <group position={[0.24, 2.86, -0.26]} rotation={[-0.36, 0, 0]}>
-        <mesh material={m.darkSteel} castShadow>
+        <mesh material={m.darkSteel}>
           <boxGeometry args={[1.76, 0.12, 1.12]} />
         </mesh>
         <mesh position={[0, 0.03, 0]} material={m.windowGlass}>
@@ -2628,7 +2622,7 @@ function TechKioskModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
         [-1.46, -1.26],
         [1.46, -1.26],
       ].map(([x, z], i) => (
-        <mesh key={i} position={[x, 1.08, z]} material={m.chrome} castShadow>
+        <mesh key={i} position={[x, 1.08, z]} material={m.chrome}>
           <boxGeometry args={[0.16, 2.16, 0.16]} />
         </mesh>
       ))}
@@ -2637,7 +2631,7 @@ function TechKioskModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       </mesh>
 
       {/* Warm cedar interior desk counter */}
-      <mesh position={[0, 0.46, -0.05]} material={m.woodCedar} castShadow receiveShadow>
+      <mesh position={[0, 0.46, -0.05]} material={m.woodCedar} receiveShadow>
         <boxGeometry args={[1.48, 0.88, 0.86]} />
       </mesh>
       <mesh position={[0, 0.92, -0.05]} material={m.stuccoWhite}>
@@ -2660,7 +2654,7 @@ function TechKioskModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
 
       {/* Sleek raised 3D 5x5 black-and-white QR matrix sculpture */}
       <group position={[0, 2.92, 0.25]}>
-        <mesh material={m.chrome} castShadow>
+        <mesh material={m.chrome}>
           <boxGeometry args={[1.28, 1.28, 0.18]} />
         </mesh>
         <mesh position={[0, 0, 0.03]} material={m.stuccoWhite}>
@@ -2703,19 +2697,19 @@ function BoutiqueModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       <mesh position={[0, 0.78, -0.1]} material={m.limestoneAshlar} castShadow receiveShadow>
         <boxGeometry args={[3.86, 1.56, 2.7]} />
       </mesh>
-      <mesh position={[0, 1.94, -0.1]} material={m.stuccoWarm} castShadow receiveShadow>
+      <mesh position={[0, 1.94, -0.1]} material={m.stuccoWarm} receiveShadow>
         <boxGeometry args={[3.84, 0.84, 2.68]} />
       </mesh>
       {/* Carved stone cornice & slate mansard cap */}
       <mesh position={[0, 2.38, -0.08]} material={m.stoneTrim} castShadow receiveShadow>
         <boxGeometry args={[4.1, 0.16, 2.94]} />
       </mesh>
-      <mesh position={[0, 2.52, -0.1]} material={m.roofShingles} castShadow>
+      <mesh position={[0, 2.52, -0.1]} material={m.roofShingles}>
         <boxGeometry args={[3.82, 0.16, 2.62]} />
       </mesh>
 
       {/* Tailored charcoal-and-brass shop awning */}
-      <mesh position={[0, 1.64, 1.5]} rotation={[0.38, 0, 0]} material={m.darkSlate} castShadow>
+      <mesh position={[0, 1.64, 1.5]} rotation={[0.38, 0, 0]} material={m.darkSlate}>
         <boxGeometry args={[3.56, 0.08, 0.66]} />
       </mesh>
       <mesh position={[0, 1.52, 1.79]} material={m.brass}>
@@ -2726,15 +2720,15 @@ function BoutiqueModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
       {[-1.14, 1.14].map((x) => (
         <group key={x} position={[x, 0.78, 1.24]}>
           {/* Curved bay base plinth & crown */}
-          <mesh position={[0, -0.62, 0.04]} rotation={[0, 0, 0]} material={m.stoneTrim} castShadow>
-            <cylinderGeometry args={[0.52, 0.54, 0.18, 16, 1, false, -Math.PI / 2, Math.PI]} />
+          <mesh position={[0, -0.62, 0.04]} rotation={[0, 0, 0]} material={m.stoneTrim}>
+            <cylinderGeometry args={[0.52, 0.54, 0.18, 10, 1, false, -Math.PI / 2, Math.PI]} />
           </mesh>
-          <mesh position={[0, 0.62, 0.04]} material={m.brass} castShadow>
-            <cylinderGeometry args={[0.52, 0.52, 0.08, 16, 1, false, -Math.PI / 2, Math.PI]} />
+          <mesh position={[0, 0.62, 0.04]} material={m.brass}>
+            <cylinderGeometry args={[0.52, 0.52, 0.08, 10, 1, false, -Math.PI / 2, Math.PI]} />
           </mesh>
           {/* Curved clear bay glass */}
           <mesh position={[0, 0, 0.04]} material={m.clearGlass}>
-            <cylinderGeometry args={[0.48, 0.48, 1.14, 16, 1, false, -Math.PI / 2, Math.PI]} />
+            <cylinderGeometry args={[0.48, 0.48, 1.14, 10, 1, false, -Math.PI / 2, Math.PI]} />
           </mesh>
           {/* Curved brass mullions */}
           {[-0.46, 0, 0.46].map((ang, ai) => (
@@ -2754,7 +2748,7 @@ function BoutiqueModel({ b, m }: { b: TownBuilding; m: SharedMaterials }) {
             <boxGeometry args={[0.28, 0.36, 0.24]} />
           </mesh>
           <mesh position={[0, -0.08, 0.14]} material={m.champagneBrass}>
-            <cylinderGeometry args={[0.06, 0.09, 0.16, 12]} />
+            <cylinderGeometry args={[0.06, 0.09, 0.16, 8]} />
           </mesh>
         </group>
       ))}
@@ -2819,12 +2813,13 @@ function BuildingArchitecture({ b, m }: { b: TownBuilding; m: SharedMaterials })
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Interactive Building Wrapper                                              */
+/*  Layer B — Lightweight Interactive Building Overlay                        */
 /* -------------------------------------------------------------------------- */
 
-function TownBuildingItem({
+function TownBuildingOverlay({
   building,
-  materials,
+  hitGeometry,
+  hitMaterial,
   isSelected,
   isHovered,
   isNight,
@@ -2833,7 +2828,8 @@ function TownBuildingItem({
   onHover,
 }: {
   building: TownBuilding;
-  materials: SharedMaterials;
+  hitGeometry: THREE.BoxGeometry;
+  hitMaterial: THREE.MeshBasicMaterial;
   isSelected: boolean;
   isHovered: boolean;
   isNight: boolean;
@@ -2841,32 +2837,14 @@ function TownBuildingItem({
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
 }) {
-  const animGroupRef = useRef<THREE.Group>(null);
   const meta = useMemo(() => getBuildingMeta(building.kind), [building.kind]);
-
-  useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.05);
-    if (!animGroupRef.current) return;
-    const targetScale = isSelected ? 1.032 : isHovered ? 1.025 : 1.0;
-    const targetY = isSelected ? 0.06 : isHovered ? 0.04 : 0;
-
-    const nextS = THREE.MathUtils.damp(animGroupRef.current.scale.x, targetScale, 10, dt);
-    animGroupRef.current.scale.set(nextS, nextS, nextS);
-    animGroupRef.current.position.y = THREE.MathUtils.damp(
-      animGroupRef.current.position.y,
-      targetY,
-      10,
-      dt,
-    );
-  });
-
   const highlightColor = isSelected ? '#22c55e' : building.accentColor || '#f59e0b';
 
   return (
     <group
       position={building.position}
       rotation={[0, building.rotationY, 0]}
-      name={`building-${building.id}`}
+      name={`building-overlay-${building.id}`}
     >
       <SelectionFrame
         width={meta.plinthW}
@@ -2876,8 +2854,10 @@ function TownBuildingItem({
         selected={isSelected}
       />
 
-      <group
-        ref={animGroupRef}
+      <mesh
+        position={[0, 2.2, 0]}
+        geometry={hitGeometry}
+        material={hitMaterial}
         onPointerOver={(e) => {
           e.stopPropagation();
           document.body.style.cursor = 'pointer';
@@ -2892,77 +2872,204 @@ function TownBuildingItem({
           e.stopPropagation();
           onSelect(building.id);
         }}
-      >
-        {/* Concrete sidewalk plinth (y = 0 to 0.18) with beveled curb trim */}
-        <mesh position={[0, 0.09, 0]} material={materials.plinthStone} receiveShadow castShadow>
-          <boxGeometry args={[meta.plinthW, 0.18, meta.plinthD]} />
-        </mesh>
-        <mesh position={[0, 0.032, 0]} material={materials.plinthTrim} receiveShadow castShadow>
-          <boxGeometry args={[meta.plinthW + 0.14, 0.064, meta.plinthD + 0.14]} />
-        </mesh>
+      />
 
-        <BuildingLabelContext.Provider value={building.buildingLabel}>
-          <BuildingArchitecture b={building} m={materials} />
-        </BuildingLabelContext.Provider>
-
-        {(isHovered || isSelected) && overlayRef.current && (
-          <Html
-            position={[0, meta.labelY, 0]}
-            center
-            distanceFactor={18}
-            occlude={false}
-            portal={overlayRef as React.MutableRefObject<HTMLElement>}
-            zIndexRange={[20, 0]}
+      {(isHovered || isSelected) && overlayRef.current && (
+        <Html
+          position={[0, meta.labelY, 0]}
+          center
+          distanceFactor={18}
+          occlude={false}
+          portal={overlayRef as React.MutableRefObject<HTMLElement>}
+          zIndexRange={[20, 0]}
+        >
+          <div
+            style={{
+              pointerEvents: 'none',
+              userSelect: 'none',
+              whiteSpace: 'nowrap',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '7px 12px',
+              borderRadius: 9999,
+              backdropFilter: 'blur(12px)',
+              WebkitBackdropFilter: 'blur(12px)',
+              background: isNight ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.90)',
+              border: isNight
+                ? '1px solid rgba(255, 255, 255, 0.16)'
+                : '1px solid rgba(15, 23, 42, 0.12)',
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.16)',
+              color: isNight ? '#f8fafc' : '#0f172a',
+              fontFamily: 'system-ui, -apple-system, sans-serif',
+            }}
           >
-            <div
+            <span
               style={{
-                pointerEvents: 'none',
-                userSelect: 'none',
-                whiteSpace: 'nowrap',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '7px 12px',
-                borderRadius: 9999,
-                backdropFilter: 'blur(12px)',
-                WebkitBackdropFilter: 'blur(12px)',
-                background: isNight ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.90)',
-                border: isNight
-                  ? '1px solid rgba(255, 255, 255, 0.16)'
-                  : '1px solid rgba(15, 23, 42, 0.12)',
-                boxShadow: '0 8px 24px rgba(15, 23, 42, 0.16)',
-                color: isNight ? '#f8fafc' : '#0f172a',
-                fontFamily: 'system-ui, -apple-system, sans-serif',
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                background: isSelected ? '#22c55e' : building.accentColor,
+                flexShrink: 0,
+              }}
+            />
+            <span style={{ fontSize: 12, fontWeight: 650, letterSpacing: '-0.01em' }}>
+              {building.name}
+            </span>
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 500,
+                color: isNight ? 'rgba(226, 232, 240, 0.72)' : 'rgba(51, 65, 85, 0.75)',
               }}
             >
-              <span
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: '50%',
-                  background: isSelected ? '#22c55e' : building.accentColor,
-                  flexShrink: 0,
-                }}
-              />
-              <span style={{ fontSize: 12, fontWeight: 650, letterSpacing: '-0.01em' }}>
-                {building.name}
-              </span>
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 500,
-                  color: isNight ? 'rgba(226, 232, 240, 0.72)' : 'rgba(51, 65, 85, 0.75)',
-                }}
-              >
-                {building.buildingLabel}
-              </span>
-            </div>
-          </Html>
-        )}
-      </group>
+              {building.buildingLabel}
+            </span>
+          </div>
+        </Html>
+      )}
     </group>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Layer A — Static Building Architecture (4 Progressive Batches of 4)       */
+/* -------------------------------------------------------------------------- */
+
+const StaticTownBatch = React.memo(function StaticTownBatch({
+  buildings,
+  materials,
+  batchIndex,
+}: {
+  buildings: TownBuilding[];
+  materials: SharedMaterials;
+  batchIndex: number;
+}) {
+  const batchRef = useRef<THREE.Group>(null);
+
+  useLayoutEffect(() => {
+    const root = batchRef.current;
+    if (!root) return;
+
+    // Normalize shadow flags per material across this batch's static sub-meshes so identical
+    // PBR/trim materials collapse into a single merged draw call instead of splitting on c/r flags.
+    const matFlags = new Map<string, { cast: boolean; receive: boolean }>();
+    const collect = (obj: THREE.Object3D): void => {
+      if (obj.userData?.noMerge === true) return;
+      if (obj instanceof THREE.Mesh && !Array.isArray(obj.material)) {
+        const entry = matFlags.get(obj.material.uuid) ?? { cast: false, receive: false };
+        if (obj.castShadow) entry.cast = true;
+        if (obj.receiveShadow) entry.receive = true;
+        matFlags.set(obj.material.uuid, entry);
+      }
+      for (let i = 0; i < obj.children.length; i++) collect(obj.children[i]);
+    };
+    const apply = (obj: THREE.Object3D): void => {
+      if (obj.userData?.noMerge === true) return;
+      if (obj instanceof THREE.Mesh && !Array.isArray(obj.material)) {
+        const entry = matFlags.get(obj.material.uuid);
+        if (entry) {
+          obj.castShadow = entry.cast;
+          obj.receiveShadow = entry.receive;
+        }
+      }
+      for (let i = 0; i < obj.children.length; i++) apply(obj.children[i]);
+    };
+    for (let i = 0; i < root.children.length; i++) collect(root.children[i]);
+    for (let i = 0; i < root.children.length; i++) apply(root.children[i]);
+
+    const res = mergeStaticHierarchy(root);
+    return () => res.dispose();
+  }, [buildings]);
+
+  return (
+    <group ref={batchRef} name={`town-buildings-batch-${batchIndex}`}>
+      {buildings.map((building) => {
+        const meta = getBuildingMeta(building.kind);
+        return (
+          <group
+            key={building.id}
+            position={building.position}
+            rotation={[0, building.rotationY, 0]}
+            name={`building-${building.id}`}
+          >
+            {/* Concrete sidewalk plinth (y = 0 to 0.18) with beveled curb trim */}
+            <mesh position={[0, 0.09, 0]} material={materials.plinthStone} receiveShadow>
+              <boxGeometry args={[meta.plinthW, 0.18, meta.plinthD]} />
+            </mesh>
+            <mesh position={[0, 0.032, 0]} material={materials.plinthTrim} receiveShadow>
+              <boxGeometry args={[meta.plinthW + 0.14, 0.064, meta.plinthD + 0.14]} />
+            </mesh>
+
+            <BuildingLabelContext.Provider value={building.buildingLabel}>
+              <BuildingArchitecture b={building} m={materials} />
+            </BuildingLabelContext.Provider>
+          </group>
+        );
+      })}
+    </group>
+  );
+});
+
+const StaticTownArchitecture = React.memo(function StaticTownArchitecture({
+  buildings,
+  materials,
+  onTownReady,
+}: {
+  buildings: TownBuilding[];
+  materials: SharedMaterials;
+  onTownReady?: () => void;
+}) {
+  const batches = useMemo(() => {
+    const out: TownBuilding[][] = [];
+    for (let i = 0; i < buildings.length; i += 4) {
+      out.push(buildings.slice(i, i + 4));
+    }
+    return out;
+  }, [buildings]);
+
+  const [mountedCount, setMountedCount] = useState(1);
+  const readyFiredRef = useRef(false);
+
+  // Mount next 4-building batch every 2 animation frames so merging never freezes a single frame
+  useEffect(() => {
+    if (mountedCount >= batches.length) return;
+    let cancelled = false;
+    let frames = 0;
+    let rafId = 0;
+
+    const tick = () => {
+      if (cancelled) return;
+      frames++;
+      if (frames >= 2) {
+        setMountedCount((prev) => Math.min(prev + 1, batches.length));
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [mountedCount, batches.length]);
+
+  useEffect(() => {
+    if (mountedCount >= batches.length && !readyFiredRef.current) {
+      readyFiredRef.current = true;
+      onTownReady?.();
+    }
+  }, [mountedCount, batches.length, onTownReady]);
+
+  return (
+    <group name="town-buildings-static">
+      {batches.slice(0, mountedCount).map((batch, idx) => (
+        <StaticTownBatch key={idx} batchIndex={idx} buildings={batch} materials={materials} />
+      ))}
+    </group>
+  );
+});
 
 /* -------------------------------------------------------------------------- */
 /*  Exported TownBuildings Component                                          */
@@ -2976,7 +3083,20 @@ export function TownBuildings({
   overlayRef,
   onSelect,
   onHover,
+  onTownReady,
 }: TownBuildingsProps) {
+  const hitGeometry = useMemo(() => new THREE.BoxGeometry(5.4, 4.6, 5.4), []);
+  const hitMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        colorWrite: false,
+      }),
+    [],
+  );
+
   const materials = useMemo<SharedMaterials>(() => {
     const tConcrete = getPBRTextures('concreteSidewalk', 2.2, 2.2);
     const tConcreteTrim = getPBRTextures('concreteSidewalk', 3.0, 0.5);
@@ -2992,250 +3112,213 @@ export function TownBuildings({
     const tMetal = getPBRTextures('roofMetal', 2.8, 2.2);
     const tFoliage = getPBRTextures('leafFoliage', 1.0, 1.0);
 
+    const colorMatCache = new Map<string, THREE.MeshLambertMaterial>();
+    const getColorMat: SharedMaterials['getColorMat'] = (color, opts) => {
+      const em = opts?.emissive ?? '';
+      const emInt = opts?.emissiveIntensity ?? 0;
+      const tm = opts?.toneMapped ?? true;
+      const key = `${color}|${em}|${emInt}|${tm ? 1 : 0}`;
+      let mat = colorMatCache.get(key);
+      if (!mat) {
+        mat = new THREE.MeshLambertMaterial({
+          color,
+          ...(em ? { emissive: em, emissiveIntensity: emInt } : {}),
+          toneMapped: tm,
+        });
+        colorMatCache.set(key, mat);
+      }
+      return mat;
+    };
+    const disposeColorMats = () => {
+      colorMatCache.forEach((mat) => mat.dispose());
+      colorMatCache.clear();
+    };
+
     return {
-      plinthStone: new THREE.MeshStandardMaterial({
+      plinthStone: new THREE.MeshLambertMaterial({
         map: tConcrete.map,
-        bumpMap: tConcrete.bumpMap,
-        bumpScale: 0.036,
+        ...bumpProps(tConcrete, 0.036),
         color: '#f2efe9',
-        roughness: 0.88,
-        metalness: 0.03,
       }),
-      plinthTrim: new THREE.MeshStandardMaterial({
+      plinthTrim: new THREE.MeshLambertMaterial({
         map: tConcreteTrim.map,
-        bumpMap: tConcreteTrim.bumpMap,
-        bumpScale: 0.04,
+        ...bumpProps(tConcreteTrim, 0.04),
         color: '#c9c4b8',
-        roughness: 0.9,
-        metalness: 0.04,
       }),
-      brickRed: new THREE.MeshStandardMaterial({
+      brickRed: new THREE.MeshLambertMaterial({
         map: tBrickRed.map,
-        bumpMap: tBrickRed.bumpMap,
-        bumpScale: 0.055,
-        roughness: 0.86,
-        metalness: 0.04,
+        ...bumpProps(tBrickRed, 0.055),
       }),
-      brickDark: new THREE.MeshStandardMaterial({
+      brickDark: new THREE.MeshLambertMaterial({
         map: tBrickDark.map,
-        bumpMap: tBrickDark.bumpMap,
-        bumpScale: 0.055,
-        roughness: 0.86,
-        metalness: 0.06,
+        ...bumpProps(tBrickDark, 0.055),
       }),
-      stuccoWarm: new THREE.MeshStandardMaterial({
+      stuccoWarm: new THREE.MeshLambertMaterial({
         map: tStuccoWarm.map,
-        bumpMap: tStuccoWarm.bumpMap,
-        bumpScale: 0.032,
-        roughness: 0.84,
-        metalness: 0.02,
+        ...bumpProps(tStuccoWarm, 0.032),
       }),
-      stuccoWhite: new THREE.MeshStandardMaterial({
+      stuccoWhite: new THREE.MeshLambertMaterial({
         map: tStuccoWhite.map,
-        bumpMap: tStuccoWhite.bumpMap,
-        bumpScale: 0.03,
-        roughness: 0.82,
-        metalness: 0.02,
+        ...bumpProps(tStuccoWhite, 0.03),
       }),
-      limestoneAshlar: new THREE.MeshStandardMaterial({
+      limestoneAshlar: new THREE.MeshLambertMaterial({
         map: tLimestone.map,
-        bumpMap: tLimestone.bumpMap,
-        bumpScale: 0.05,
-        roughness: 0.82,
-        metalness: 0.03,
+        ...bumpProps(tLimestone, 0.05),
       }),
-      limestoneDark: new THREE.MeshStandardMaterial({
+      limestoneDark: new THREE.MeshLambertMaterial({
         map: tLimestone.map,
-        bumpMap: tLimestone.bumpMap,
-        bumpScale: 0.052,
+        ...bumpProps(tLimestone, 0.052),
         color: '#c7c1b5',
-        roughness: 0.86,
-        metalness: 0.04,
       }),
-      woodCedar: new THREE.MeshStandardMaterial({
+      woodCedar: new THREE.MeshLambertMaterial({
         map: tWoodCedar.map,
-        bumpMap: tWoodCedar.bumpMap,
-        bumpScale: 0.046,
-        roughness: 0.78,
-        metalness: 0.04,
+        ...bumpProps(tWoodCedar, 0.046),
       }),
-      woodCedarDark: new THREE.MeshStandardMaterial({
+      woodCedarDark: new THREE.MeshLambertMaterial({
         map: tWoodCedar.map,
-        bumpMap: tWoodCedar.bumpMap,
-        bumpScale: 0.046,
+        ...bumpProps(tWoodCedar, 0.046),
         color: '#9c714d',
-        roughness: 0.76,
-        metalness: 0.05,
       }),
-      roofShingles: new THREE.MeshStandardMaterial({
+      roofShingles: new THREE.MeshLambertMaterial({
         map: tShingles.map,
-        bumpMap: tShingles.bumpMap,
-        bumpScale: 0.055,
-        roughness: 0.8,
-        metalness: 0.08,
+        ...bumpProps(tShingles, 0.055),
       }),
-      roofTerracotta: new THREE.MeshStandardMaterial({
+      roofTerracotta: new THREE.MeshLambertMaterial({
         map: tTerracotta.map,
-        bumpMap: tTerracotta.bumpMap,
-        bumpScale: 0.056,
-        roughness: 0.78,
-        metalness: 0.05,
+        ...bumpProps(tTerracotta, 0.056),
       }),
-      roofThatch: new THREE.MeshStandardMaterial({
+      roofThatch: new THREE.MeshLambertMaterial({
         map: tThatch.map,
-        bumpMap: tThatch.bumpMap,
-        bumpScale: 0.06,
-        roughness: 0.96,
-        metalness: 0.0,
+        ...bumpProps(tThatch, 0.06),
       }),
-      roofMetal: new THREE.MeshStandardMaterial({
+      roofMetal: new THREE.MeshPhongMaterial({
         map: tMetal.map,
-        bumpMap: tMetal.bumpMap,
-        bumpScale: 0.042,
-        roughness: 0.44,
-        metalness: 0.58,
+        ...bumpProps(tMetal, 0.042),
+        shininess: 80,
+        specular: '#cbd5e1',
       }),
-      leafFoliage: new THREE.MeshStandardMaterial({
+      leafFoliage: new THREE.MeshLambertMaterial({
         map: tFoliage.map,
-        bumpMap: tFoliage.bumpMap,
-        bumpScale: 0.045,
+        ...bumpProps(tFoliage, 0.045),
         color: '#dcefd9',
-        roughness: 0.86,
-        metalness: 0.0,
       }),
-      darkSteel: new THREE.MeshStandardMaterial({
+      darkSteel: new THREE.MeshPhongMaterial({
         color: '#2c3542',
-        roughness: 0.38,
-        metalness: 0.68,
+        shininess: 85,
+        specular: '#cbd5e1',
       }),
-      darkSlate: new THREE.MeshStandardMaterial({
+      darkSlate: new THREE.MeshLambertMaterial({
         color: '#1e242c',
-        roughness: 0.62,
-        metalness: 0.28,
       }),
-      brass: new THREE.MeshStandardMaterial({
+      brass: new THREE.MeshPhongMaterial({
         color: '#d4a23a',
-        roughness: 0.28,
-        metalness: 0.86,
+        shininess: 100,
+        specular: '#fde68a',
       }),
-      champagneBrass: new THREE.MeshStandardMaterial({
+      champagneBrass: new THREE.MeshPhongMaterial({
         color: '#c9a96e',
-        roughness: 0.28,
-        metalness: 0.82,
+        shininess: 95,
+        specular: '#fde68a',
       }),
-      chrome: new THREE.MeshStandardMaterial({
+      chrome: new THREE.MeshPhongMaterial({
         color: '#cbd5e1',
-        roughness: 0.24,
-        metalness: 0.86,
+        shininess: 110,
+        specular: '#e2e8f0',
       }),
-      mahogany: new THREE.MeshStandardMaterial({
+      mahogany: new THREE.MeshLambertMaterial({
         color: '#5a2e1d',
-        roughness: 0.54,
-        metalness: 0.08,
       }),
-      stoneTrim: new THREE.MeshStandardMaterial({
+      stoneTrim: new THREE.MeshLambertMaterial({
         color: '#e6e1d6',
-        roughness: 0.78,
-        metalness: 0.03,
       }),
-      terracottaPot: new THREE.MeshStandardMaterial({
+      terracottaPot: new THREE.MeshLambertMaterial({
         color: '#b46342',
-        roughness: 0.82,
-        metalness: 0.03,
       }),
-      soilDark: new THREE.MeshStandardMaterial({
+      soilDark: new THREE.MeshLambertMaterial({
         color: '#3f2e21',
-        roughness: 0.96,
       }),
-      velvetRed: new THREE.MeshStandardMaterial({
+      velvetRed: new THREE.MeshLambertMaterial({
         color: '#9f1239',
-        roughness: 0.82,
-        metalness: 0.05,
       }),
-      rubberBlack: new THREE.MeshStandardMaterial({
+      rubberBlack: new THREE.MeshLambertMaterial({
         color: '#18181b',
-        roughness: 0.9,
-        metalness: 0.05,
       }),
-      windowGlass: new THREE.MeshStandardMaterial({
+      windowGlass: new THREE.MeshPhongMaterial({
         color: '#9ebfd6',
         emissive: '#fbbf24',
         emissiveIntensity: 0.08,
-        roughness: 0.14,
-        metalness: 0.38,
-        envMapIntensity: 1.45,
+        shininess: 105,
+        specular: '#e2e8f0',
       }),
-      frostedLounge: new THREE.MeshStandardMaterial({
+      frostedLounge: new THREE.MeshPhongMaterial({
         color: '#fde68a',
         emissive: '#f59e0b',
         emissiveIntensity: 0.35,
-        roughness: 0.14,
-        metalness: 0.38,
-        envMapIntensity: 1.45,
+        shininess: 85,
+        specular: '#fef3c7',
       }),
-      clearGlass: new THREE.MeshStandardMaterial({
+      clearGlass: new THREE.MeshPhongMaterial({
         color: '#cbd5e1',
         transparent: true,
         opacity: 0.36,
-        roughness: 0.14,
-        metalness: 0.38,
-        envMapIntensity: 1.45,
+        shininess: 110,
+        specular: '#e2e8f0',
       }),
-      stainedAmber: new THREE.MeshStandardMaterial({
+      stainedAmber: new THREE.MeshPhongMaterial({
         color: '#f59e0b',
         emissive: '#fbbf24',
         emissiveIntensity: 0.28,
-        roughness: 0.14,
-        metalness: 0.38,
-        envMapIntensity: 1.45,
+        shininess: 90,
+        specular: '#fde68a',
       }),
-      stainedBlue: new THREE.MeshStandardMaterial({
+      stainedBlue: new THREE.MeshPhongMaterial({
         color: '#3b82f6',
         emissive: '#60a5fa',
         emissiveIntensity: 0.28,
-        roughness: 0.14,
-        metalness: 0.38,
-        envMapIntensity: 1.45,
+        shininess: 90,
+        specular: '#bfdbfe',
       }),
-      stainedEmerald: new THREE.MeshStandardMaterial({
+      stainedEmerald: new THREE.MeshPhongMaterial({
         color: '#10b981',
         emissive: '#34d399',
         emissiveIntensity: 0.26,
-        roughness: 0.14,
-        metalness: 0.38,
-        envMapIntensity: 1.45,
+        shininess: 90,
+        specular: '#a7f3d0',
       }),
-      screenGlow: new THREE.MeshStandardMaterial({
+      screenGlow: new THREE.MeshLambertMaterial({
         color: '#dbeafe',
         emissive: '#60a5fa',
         emissiveIntensity: 0.38,
-        roughness: 0.2,
-        metalness: 0.14,
       }),
-      sconceGlow: new THREE.MeshStandardMaterial({
+      sconceGlow: new THREE.MeshLambertMaterial({
         color: '#fef3c7',
         emissive: '#f59e0b',
         emissiveIntensity: 0.35,
-        roughness: 0.2,
         toneMapped: false,
       }),
-      marqueeBulb: new THREE.MeshStandardMaterial({
+      marqueeBulb: new THREE.MeshLambertMaterial({
         color: '#fef9c3',
         emissive: '#fbbf24',
         emissiveIntensity: 0.75,
-        roughness: 0.2,
         toneMapped: false,
       }),
+      getColorMat,
+      disposeColorMats,
     };
   }, []);
 
   useEffect(() => {
     return () => {
       // Dispose only locally created materials (cached PBR CanvasTextures remain managed by lib/pbrTextures)
-      Object.values(materials).forEach((mat) => mat.dispose());
+      materials.disposeColorMats();
+      Object.values(materials).forEach((val) => {
+        if (val instanceof THREE.Material) val.dispose();
+      });
+      hitGeometry.dispose();
+      hitMaterial.dispose();
       document.body.style.cursor = 'auto';
     };
-  }, [materials]);
+  }, [materials, hitGeometry, hitMaterial]);
 
   // Smoothly animate reflective day glazing into warm glowing night interiors
   useFrame((_, delta) => {
@@ -3292,21 +3375,28 @@ export function TownBuildings({
 
   return (
     <NightModeContext.Provider value={isNight}>
-      <group name="town-buildings">
-        {buildings.map((building) => (
-          <TownBuildingItem
-            key={building.id}
-            building={building}
-            materials={materials}
-            isSelected={selectedId === building.id}
-            isHovered={hoveredId === building.id}
-            isNight={isNight}
-            overlayRef={overlayRef}
-            onSelect={onSelect}
-            onHover={onHover}
-          />
-        ))}
-      </group>
+      <BuildingMaterialsContext.Provider value={materials}>
+        <group name="town-buildings">
+          <StaticTownArchitecture buildings={buildings} materials={materials} onTownReady={onTownReady} />
+
+          <group name="town-buildings-overlays">
+            {buildings.map((building) => (
+              <TownBuildingOverlay
+                key={building.id}
+                building={building}
+                hitGeometry={hitGeometry}
+                hitMaterial={hitMaterial}
+                isSelected={selectedId === building.id}
+                isHovered={hoveredId === building.id}
+                isNight={isNight}
+                overlayRef={overlayRef}
+                onSelect={onSelect}
+                onHover={onHover}
+              />
+            ))}
+          </group>
+        </group>
+      </BuildingMaterialsContext.Provider>
     </NightModeContext.Provider>
   );
 }
